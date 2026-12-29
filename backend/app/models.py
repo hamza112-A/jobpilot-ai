@@ -15,6 +15,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from app.discovery.eligibility import RemoteEligibility
+
 
 class Base(DeclarativeBase):
     pass
@@ -51,6 +53,12 @@ class JobSource(Base):
     source_type: Mapped[SourceType] = mapped_column(
         SAEnum(SourceType, name="source_type", native_enum=False, create_constraint=True), nullable=False
     )
+    # Which adapter class handles this source (e.g. "greenhouse", "lever"),
+    # and the board token / company slug that adapter needs to build its
+    # request. Kept separate from source_type, which only describes the
+    # fetch *mechanism* (api/rss/playwright).
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    identifier: Mapped[str] = mapped_column(String(255), nullable=False)
     base_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     poll_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=360)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -61,6 +69,8 @@ class JobSource(Base):
 
     jobs: Mapped[list["Job"]] = relationship(back_populates="source")
     executions: Mapped[list["SourceExecution"]] = relationship(back_populates="source")
+
+    __table_args__ = (Index("uq_job_sources_provider_identifier", "provider", "identifier", unique=True),)
 
 
 class Job(Base):
@@ -105,6 +115,18 @@ class Job(Base):
     raw_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_fit_rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Structured remote-work eligibility (see app.discovery.eligibility) -
+    # distinct from `location`'s free text, since "Remote" alone never
+    # implies worldwide eligibility.
+    remote_eligibility: Mapped[RemoteEligibility] = mapped_column(
+        SAEnum(RemoteEligibility, name="remote_eligibility", native_enum=False, create_constraint=True),
+        nullable=False,
+        default=RemoteEligibility.unknown,
+    )
+    # Ranking weight only (see discovery.filters.compute_priority_score) -
+    # never used to exclude a job from being saved.
+    priority_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
