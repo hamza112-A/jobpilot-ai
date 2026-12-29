@@ -2,12 +2,15 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from app.discovery.eligibility import RemoteEligibility
+
 
 class JobOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     source_id: int
+    source_name: str
     external_id: str | None = None
     url: str | None = None
     title: str
@@ -17,6 +20,8 @@ class JobOut(BaseModel):
     posted_at: datetime | None = None
     discovered_at: datetime
     last_seen_at: datetime
+    remote_eligibility: RemoteEligibility
+    priority_score: float
     raw_score: float | None = None
     ai_summary: str | None = None
     ai_fit_rationale: str | None = None

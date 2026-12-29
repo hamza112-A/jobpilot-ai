@@ -4,8 +4,14 @@ from sqlalchemy.exc import IntegrityError
 from app.models import DiscoveryRun, Job, JobSource, RunStatus, SourceExecution, SourceType, TriggeredBy
 
 
-def _make_source(db_session, name="Example Co"):
-    source = JobSource(name=name, source_type=SourceType.api, base_url="https://example.com")
+def _make_source(db_session, name="Example Co", identifier=None):
+    source = JobSource(
+        name=name,
+        source_type=SourceType.api,
+        provider="greenhouse",
+        identifier=identifier or name.lower().replace(" ", "-"),
+        base_url="https://example.com",
+    )
     db_session.add(source)
     db_session.commit()
     db_session.refresh(source)

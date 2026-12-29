@@ -4,7 +4,9 @@ from app.models import Job, JobSource, SourceType
 
 
 def _seed_jobs(db_session, count=3):
-    source = JobSource(name="Seed Co", source_type=SourceType.api)
+    source = JobSource(
+        name="Seed Co", source_type=SourceType.api, provider="greenhouse", identifier="seed-co"
+    )
     db_session.add(source)
     db_session.commit()
     db_session.refresh(source)

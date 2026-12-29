@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import check_db_connection
+from app.routers.discovery import router as discovery_router
 from app.routers.jobs import router as jobs_router
 
 app = FastAPI(title="JobPilot AI Backend")
@@ -14,6 +15,7 @@ app.add_middleware(
 )
 
 app.include_router(jobs_router)
+app.include_router(discovery_router)
 
 
 @app.get("/health")
