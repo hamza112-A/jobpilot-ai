@@ -32,7 +32,7 @@ type PaginatedJobs = {
 };
 
 type DiscoveryResult = {
-  discovery_run_id: number;
+  discovery_run_id: number | null;
   status: string;
   sources: {
     source: string;
@@ -45,7 +45,35 @@ type DiscoveryResult = {
   }[];
 };
 
+type LastDiscoveryRun = {
+  id: number;
+  triggered_by: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+};
+
+type SourceHealth = {
+  source_name: string;
+  enabled: boolean;
+  last_attempted_at: string | null;
+  last_successful_at: string | null;
+  last_status: string | null;
+  jobs_fetched: number | null;
+  jobs_created: number | null;
+  jobs_updated: number | null;
+};
+
+type SchedulerStatus = {
+  scheduler_active: boolean;
+  next_run_at: string | null;
+  interval_hours: number;
+  last_discovery_run: LastDiscoveryRun | null;
+  sources: SourceHealth[];
+};
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const SCHEDULER_STATUS_POLL_MS = 30_000;
 
 export default function Home() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -56,6 +84,9 @@ export default function Home() {
 
   const [discovering, setDiscovering] = useState(false);
   const [discoveryResult, setDiscoveryResult] = useState<DiscoveryResult | null>(null);
+
+  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatus | null>(null);
+  const [schedulerError, setSchedulerError] = useState<string | null>(null);
 
   const loadHealth = useCallback(() => {
     fetch(`${API_URL}/health`)
@@ -71,10 +102,23 @@ export default function Home() {
       .catch((err) => setJobsError(String(err)));
   }, []);
 
+  const loadSchedulerStatus = useCallback(() => {
+    fetch(`${API_URL}/scheduler/status`)
+      .then((res) => res.json())
+      .then((data: SchedulerStatus) => setSchedulerStatus(data))
+      .catch((err) => setSchedulerError(String(err)));
+  }, []);
+
   useEffect(() => {
     loadHealth();
     loadJobs();
-  }, [loadHealth, loadJobs]);
+    loadSchedulerStatus();
+    // The scheduler runs discovery on its own schedule in the background,
+    // so this page polls for status rather than relying only on the
+    // manual "Run Discovery" button's own refresh.
+    const interval = setInterval(loadSchedulerStatus, SCHEDULER_STATUS_POLL_MS);
+    return () => clearInterval(interval);
+  }, [loadHealth, loadJobs, loadSchedulerStatus]);
 
   const runDiscovery = async () => {
     setDiscovering(true);
@@ -84,6 +128,7 @@ export default function Home() {
       const data: DiscoveryResult = await res.json();
       setDiscoveryResult(data);
       loadJobs();
+      loadSchedulerStatus();
     } catch (err) {
       setJobsError(String(err));
     } finally {
@@ -113,6 +158,45 @@ export default function Home() {
         </div>
       </div>
 
+      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-600">Scheduler</h2>
+          {schedulerError && <span className="text-xs text-red-600">{schedulerError}</span>}
+          {schedulerStatus && (
+            <StatusBadge
+              ok={schedulerStatus.scheduler_active}
+              value={schedulerStatus.scheduler_active ? "active" : "inactive"}
+            />
+          )}
+        </div>
+        {schedulerStatus && (
+          <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-500 sm:grid-cols-4">
+            <div>
+              <span className="block text-slate-400">Interval</span>
+              every {schedulerStatus.interval_hours}h
+            </div>
+            <div>
+              <span className="block text-slate-400">Next run</span>
+              {schedulerStatus.next_run_at
+                ? new Date(schedulerStatus.next_run_at).toLocaleString()
+                : "not scheduled"}
+            </div>
+            <div>
+              <span className="block text-slate-400">Last run</span>
+              {schedulerStatus.last_discovery_run
+                ? new Date(schedulerStatus.last_discovery_run.started_at).toLocaleString()
+                : "never"}
+            </div>
+            <div>
+              <span className="block text-slate-400">Last run outcome</span>
+              {schedulerStatus.last_discovery_run
+                ? `${schedulerStatus.last_discovery_run.status} (${schedulerStatus.last_discovery_run.triggered_by})`
+                : "—"}
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Discovered Jobs {jobs ? `(${jobs.total})` : ""}</h2>
         <button
@@ -127,7 +211,10 @@ export default function Home() {
       {discoveryResult && (
         <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm shadow-sm">
           <p className="mb-2 font-medium">
-            Discovery run #{discoveryResult.discovery_run_id} — {discoveryResult.status}
+            {discoveryResult.discovery_run_id !== null
+              ? `Discovery run #${discoveryResult.discovery_run_id}`
+              : "Discovery run"}{" "}
+            — {discoveryResult.status}
           </p>
           <ul className="space-y-1">
             {discoveryResult.sources.map((s) => (
