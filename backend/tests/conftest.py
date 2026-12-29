@@ -1,5 +1,11 @@
 import os
 
+# Must be set before app.config is first imported anywhere (Settings()
+# reads env vars once, at import time): the test suite must never start
+# a real background scheduler against the dev database or make live HTTP
+# calls just by constructing the FastAPI app / using the `client` fixture.
+os.environ.setdefault("SCHEDULER_ENABLED", "false")
+
 import psycopg
 import pytest
 from fastapi.testclient import TestClient

@@ -150,7 +150,9 @@ async def _run_source(
                 result["updated"] += 1
 
         execution.status = RunStatus.succeeded
+        execution.fetched_count = result["fetched"]
         execution.new_job_count = result["created"]
+        execution.updated_job_count = result["updated"]
         execution.finished_at = datetime.now(timezone.utc)
         db.commit()
         result["status"] = "succeeded"
@@ -161,6 +163,9 @@ async def _run_source(
         error_message = str(exc) or type(exc).__name__
         logger.warning("Source %s failed during discovery: %s", source.name, error_message)
         execution.status = RunStatus.failed
+        execution.fetched_count = result["fetched"]
+        execution.new_job_count = result["created"]
+        execution.updated_job_count = result["updated"]
         execution.error_message = error_message[:2000]
         execution.finished_at = datetime.now(timezone.utc)
         db.commit()
@@ -170,13 +175,26 @@ async def _run_source(
 
 
 async def run_discovery(db: Session, client: httpx.AsyncClient, triggered_by: TriggeredBy) -> dict:
-    sources = ensure_configured_sources(db)
-    enabled_sources = [s for s in sources if s.enabled]
-
     discovery_run = DiscoveryRun(triggered_by=triggered_by, status=RunStatus.running)
     db.add(discovery_run)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # The partial unique index on `status` WHERE status='running' is the
+        # database-level run-lock for the whole discovery cycle: another
+        # run (scheduled or manual) is already in progress, so this one
+        # never starts rather than racing it source-by-source.
+        db.rollback()
+        return {
+            "discovery_run_id": None,
+            "triggered_by": triggered_by.value,
+            "status": "skipped_already_running",
+            "sources": [],
+        }
     db.refresh(discovery_run)
+
+    sources = ensure_configured_sources(db)
+    enabled_sources = [s for s in sources if s.enabled]
 
     source_results = []
     try:

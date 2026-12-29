@@ -22,6 +22,9 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://jobpilot:jobpilot_dev_password@db:5432/jobpilot}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      DISCOVERY_INTERVAL_HOURS: ${DISCOVERY_INTERVAL_HOURS:-6}
+      RUN_DISCOVERY_ON_STARTUP: ${RUN_DISCOVERY_ON_STARTUP:-true}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:

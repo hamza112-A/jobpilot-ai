@@ -33,3 +33,32 @@ class PaginatedJobs(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class LastDiscoveryRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    triggered_by: str
+    status: str
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class SourceHealthOut(BaseModel):
+    source_name: str
+    enabled: bool
+    last_attempted_at: datetime | None = None
+    last_successful_at: datetime | None = None
+    last_status: str | None = None
+    jobs_fetched: int | None = None
+    jobs_created: int | None = None
+    jobs_updated: int | None = None
+
+
+class SchedulerStatusOut(BaseModel):
+    scheduler_active: bool
+    next_run_at: datetime | None = None
+    interval_hours: int
+    last_discovery_run: LastDiscoveryRunOut | None = None
+    sources: list[SourceHealthOut]

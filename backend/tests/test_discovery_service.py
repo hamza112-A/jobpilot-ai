@@ -219,6 +219,25 @@ def test_run_discovery_persists_eligibility_and_priority_score(db_session, monke
     assert job.priority_score == 0.30  # Islamabad/Rawalpindi weight
 
 
+def test_run_discovery_skips_when_another_run_is_already_in_progress(db_session, monkeypatch):
+    adapter = _FakeAdapter(postings=[MATCHING_POSTING])
+    _patch_single_source(monkeypatch, adapter)
+
+    # Simulate another in-flight discovery run (scheduled or manual).
+    in_flight_run = DiscoveryRun(triggered_by=TriggeredBy.scheduler, status=RunStatus.running)
+    db_session.add(in_flight_run)
+    db_session.commit()
+
+    result = asyncio.run(
+        discovery_service.run_discovery(db_session, FakeAsyncClient({}), TriggeredBy.manual)
+    )
+
+    assert result["status"] == "skipped_already_running"
+    assert result["sources"] == []
+    # Nothing was touched - the in-flight run is still the only one.
+    assert db_session.query(DiscoveryRun).count() == 1
+
+
 def test_run_discovery_skips_source_already_running(db_session, monkeypatch):
     adapter = _FakeAdapter(postings=[MATCHING_POSTING])
     _patch_single_source(monkeypatch, adapter)

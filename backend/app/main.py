@@ -1,11 +1,50 @@
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.config import settings
 from app.db import check_db_connection
 from app.routers.discovery import router as discovery_router
 from app.routers.jobs import router as jobs_router
+from app.routers.scheduler import router as scheduler_router
+from app.scheduler import acquire_scheduler_lock, release_scheduler_lock, shutdown_scheduler, start_scheduler
 
-app = FastAPI(title="JobPilot AI Backend")
+# Without this, app-level logger.info/.exception calls (scheduler
+# lifecycle, discovery run outcomes, source failures) are silently
+# dropped - uvicorn configures its own loggers but leaves the root
+# logger with no handler at all.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.owns_scheduler = False
+    app.state.scheduler = None
+    lock_conn = None
+
+    if settings.scheduler_enabled:
+        lock_conn = acquire_scheduler_lock()
+        if lock_conn is not None:
+            app.state.owns_scheduler = True
+            app.state.scheduler = start_scheduler()
+            logger.info("This process acquired the scheduler lock and started APScheduler")
+        else:
+            logger.info("Another process already owns the scheduler; running API-only")
+
+    yield
+
+    if app.state.owns_scheduler and app.state.scheduler is not None:
+        shutdown_scheduler(app.state.scheduler)
+    if lock_conn is not None:
+        release_scheduler_lock(lock_conn)
+
+
+app = FastAPI(title="JobPilot AI Backend", lifespan=lifespan)
+app.state.owns_scheduler = False
+app.state.scheduler = None
 
 app.add_middleware(
     CORSMiddleware,
@@ -16,6 +55,7 @@ app.add_middleware(
 
 app.include_router(jobs_router)
 app.include_router(discovery_router)
+app.include_router(scheduler_router)
 
 
 @app.get("/health")
