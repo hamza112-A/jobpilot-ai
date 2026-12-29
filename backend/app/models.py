@@ -174,6 +174,19 @@ class DiscoveryRun(Base):
 
     executions: Mapped[list["SourceExecution"]] = relationship(back_populates="discovery_run")
 
+    __table_args__ = (
+        # Mirrors the SourceExecution run-lock below: 'running' is the only
+        # value every such row shares, so uniqueness on `status` restricted
+        # to that value means at most one DiscoveryRun can be in progress at
+        # a time, whether it was triggered by the scheduler or manually.
+        Index(
+            "uq_discovery_runs_single_running",
+            "status",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
+
 
 class SourceExecution(Base):
     """One source's fetch attempt within a DiscoveryRun.
@@ -201,7 +214,12 @@ class SourceExecution(Base):
         nullable=False,
         default=RunStatus.running,
     )
+    # Point-in-time counts from this specific attempt - how many postings
+    # the source returned, and how many of the matching ones were brand
+    # new vs. already-known rows that were touched/refreshed.
+    fetched_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     new_job_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_job_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
