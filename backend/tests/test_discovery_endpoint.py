@@ -1,5 +1,6 @@
 from app.dependencies import get_http_client
 from app.main import app
+from app.sources.config import CONFIGURED_SOURCES
 from tests.fakes import FakeAsyncClient, FakeResponse
 
 GH_JOB_MATCHING = {
@@ -42,14 +43,16 @@ EMPTY_WWR_RSS = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def _empty_source_responses() -> dict:
-    """Fake responses for Himalayas/Jobicy/WWR that return zero jobs -
-    used by tests that only care about the original Greenhouse/Lever
-    sources, so the other 3 real configured sources don't fail with
+    """Fake responses for every configured source besides Greenhouse/
+    Lever that return zero jobs - used by tests that only care about
+    those two, so the other real configured sources don't fail with
     "no fake response configured"."""
     return {
         "himalayas.app": FakeResponse(200, {"jobs": [], "nextCursor": None}),
         "jobicy.com": FakeResponse(200, {"jobs": [], "hasMore": False}),
         "weworkremotely.com": FakeResponse(200, text=EMPTY_WWR_RSS),
+        "api.ashbyhq.com": FakeResponse(200, {"jobs": []}),
+        "api.smartrecruiters.com": FakeResponse(200, {"offset": 0, "limit": 100, "totalFound": 0, "content": []}),
     }
 
 
@@ -88,7 +91,7 @@ def test_discovery_endpoint_creates_only_matching_jobs(client, db_session):
     body = res.json()
     assert body["status"] == "succeeded"
     assert body["triggered_by"] == "manual"
-    assert len(body["sources"]) == 7
+    assert len(body["sources"]) == len(CONFIGURED_SOURCES)
 
     by_source = {s["source"]: s for s in body["sources"]}
     assert by_source["GitLab"]["fetched"] == 2

@@ -1,8 +1,11 @@
+from app.sources.ashby import AshbyAdapter
 from app.sources.base import BaseJobSourceAdapter
 from app.sources.greenhouse import GreenhouseAdapter
 from app.sources.himalayas import HimalayasAdapter
 from app.sources.jobicy import JobicyAdapter
 from app.sources.lever import LeverAdapter
+from app.sources.mustakbil import MustakbilAdapter
+from app.sources.smartrecruiters import SmartRecruitersAdapter
 from app.sources.weworkremotely import WeWorkRemotelyAdapter
 
 ADAPTERS: dict[str, type[BaseJobSourceAdapter]] = {
@@ -11,6 +14,9 @@ ADAPTERS: dict[str, type[BaseJobSourceAdapter]] = {
     HimalayasAdapter.provider: HimalayasAdapter,
     JobicyAdapter.provider: JobicyAdapter,
     WeWorkRemotelyAdapter.provider: WeWorkRemotelyAdapter,
+    AshbyAdapter.provider: AshbyAdapter,
+    SmartRecruitersAdapter.provider: SmartRecruitersAdapter,
+    MustakbilAdapter.provider: MustakbilAdapter,
 }
 
 

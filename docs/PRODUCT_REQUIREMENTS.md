@@ -151,3 +151,40 @@ piece demonstrating full-stack + automation skills).
   input needs to be is still open — MVP will likely use a manually filled
   structured form rather than parsing an uploaded resume file, to avoid
   extraction errors feeding into AI prompts.
+
+## 10. Implementation Status (as built)
+
+This section records what was actually delivered, against the goals above.
+The phase numbers here are the ones used during implementation and don't
+map one-to-one onto `IMPLEMENTATION_ROADMAP.md`'s original phase numbers,
+since the plan evolved once real source/API research happened.
+
+- **Discovery (Goal 1):** Delivered. Sources: Greenhouse (GitLab, Coinbase,
+  Airtable), Lever (AngelList), Himalayas, Jobicy, We Work Remotely, Ashby
+  (Ramp, Linear, OpenAI, Notion), SmartRecruiters. Automated via APScheduler.
+  No Pakistani board (Rozee.pk, Mustakbil.com, BrightSpyre, National Job
+  Portal) exposes a public API/RSS, so none are integrated — a real
+  coverage gap, documented rather than worked around with unauthorized
+  scraping.
+- **Filtering/ranking (Goal 2):** Delivered as a four-dimension rule-based
+  scorer (skills incl. synonyms, role/seniority, location/remote
+  eligibility, entry-level suitability), fully configurable weights, run
+  with no AI dependency.
+- **AI enrichment (Goal 3):** Delivered, optional, via Groq. Caching,
+  timeout/rate-limit handling, prompt-injection-resistant framing, token
+  truncation, and a client-side call-rate throttle are all in place. Falls
+  back to "unavailable" rather than blocking rule-based results, exactly as
+  required.
+- **Application tracking:** Delivered — full status lifecycle, notes,
+  status history, dashboard stats, CSV export.
+- **Notifications and analytics:** Delivered as optional, free (SMTP email)
+  notifications and a live analytics/conversion-rate view; desktop/browser
+  push notifications were investigated and are not implemented (no
+  persistent client connection in this architecture to push through).
+- **Known, honestly-documented limitations:** the discovery freshness
+  window (jobs posted in roughly the last week) is, in practice, the
+  biggest limiter on how many jobs are ultimately shown — bigger than
+  source coverage. SmartRecruiters jobs have no stored description. Several
+  Phase 7-style quality checks ("unrealistic salary", "inconsistent
+  description") were deliberately not implemented, since a keyword
+  heuristic can't do them without a real risk of false accusations.

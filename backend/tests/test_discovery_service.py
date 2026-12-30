@@ -6,6 +6,7 @@ import pytest
 
 from app.discovery import service as discovery_service
 from app.discovery.eligibility import RemoteEligibility
+from app.matching.service import get_or_create_weights
 from app.models import DiscoveryRun, RunStatus, SourceExecution, TriggeredBy
 from app.sources.base import RawJobPosting
 from tests.fakes import FakeAsyncClient
@@ -76,6 +77,26 @@ def test_run_discovery_creates_only_matching_jobs(db_session, monkeypatch):
     assert source_result["matched"] == 1
     assert source_result["created"] == 1
     assert source_result["updated"] == 0
+    # NON_MATCHING_POSTING's title has no role keyword, so that's the
+    # rejection reason recorded, not region_restricted (classify_rejection
+    # checks role before location, and only reports the first reason).
+    assert source_result["rejected_role"] == 1
+    assert source_result["rejected_level"] == 0
+    assert source_result["rejected_location"] == 0
+
+    execution = db_session.query(SourceExecution).one()
+    assert execution.matched_count == 1
+    assert execution.rejected_role_count == 1
+    assert execution.rejected_level_count == 0
+    assert execution.rejected_location_count == 0
+
+    breakdown = execution.classification_breakdown
+    assert breakdown["role_matched"] == 1
+    assert breakdown["seniority"]["junior_title"] == 1
+    assert breakdown["location"]
+    assert len(breakdown["sample_rejected"]) == 1
+    assert breakdown["sample_rejected"][0]["title"] == "Senior Sales Director"
+    assert breakdown["sample_rejected"][0]["reason"] == "no_role_match"
 
 
 def test_run_discovery_rerun_updates_instead_of_duplicating(db_session, monkeypatch):
@@ -195,7 +216,36 @@ def test_run_discovery_excludes_region_restricted_despite_matching_role(db_sessi
 
     assert result["sources"][0]["matched"] == 0
     assert result["sources"][0]["created"] == 0
+    assert result["sources"][0]["rejected_location"] == 1
     assert db_session.query(discovery_service.Job).count() == 0
+
+
+def test_run_discovery_saves_an_old_posting_that_passes_role_level_and_location(db_session, monkeypatch):
+    # Explicit, documented behavior change: posting age is no longer a
+    # save-time rejection reason (see app.discovery.filters module
+    # docstring) - an old-but-otherwise-matching posting is saved so it
+    # can still appear in the "extended"/"all" freshness tiers.
+    old_posting = RawJobPosting(
+        external_id="ext-old",
+        title="Software Engineering Intern",
+        company="Acme",
+        location="Remote",
+        description="desc",
+        url="https://example.test/jobs/old",
+        posted_at=datetime.now(timezone.utc) - timedelta(days=400),
+        eligibility=RemoteEligibility.worldwide,
+    )
+    adapter = _FakeAdapter(postings=[old_posting])
+    _patch_single_source(monkeypatch, adapter)
+
+    result = asyncio.run(
+        discovery_service.run_discovery(db_session, FakeAsyncClient({}), TriggeredBy.manual)
+    )
+
+    assert result["sources"][0]["matched"] == 1
+    assert result["sources"][0]["created"] == 1
+    job = db_session.query(discovery_service.Job).filter_by(external_id="ext-old").one()
+    assert job.posted_at is not None
 
 
 def test_run_discovery_persists_eligibility_and_priority_score(db_session, monkeypatch):
@@ -255,8 +305,9 @@ def test_run_discovery_skips_source_already_running(db_session, monkeypatch):
     db_session.add(in_flight)
     db_session.commit()
 
+    weights = get_or_create_weights(db_session)
     result = asyncio.run(
-        discovery_service._run_source(db_session, FakeAsyncClient({}), run, source)
+        discovery_service._run_source(db_session, FakeAsyncClient({}), run, source, None, weights)
     )
 
     assert result["status"] == "skipped_already_running"

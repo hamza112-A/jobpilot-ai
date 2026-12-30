@@ -21,6 +21,20 @@ region/country field) - those are classified from that data directly.
 Greenhouse and Lever only expose a single free-text location string,
 so they fall back to eligibility_from_free_text(), a deliberately
 conservative keyword heuristic.
+
+A second, orthogonal axis - WorkplaceType (remote/onsite/hybrid) - is
+classified separately below. RemoteEligibility alone cannot tell a
+dashboard viewer "why" a posting was excluded: both "Remote, UK Only"
+and "Onsite - London" end up `region_restricted` here, which is the
+correct save/exclude decision either way, but conflates two different
+real-world situations for reporting. classify_location_category()
+combines both axes into the nine categories this project's review
+asked to distinguish (worldwide remote / Pakistan-accepting remote /
+unknown-eligibility remote / region-restricted remote / onsite in
+Pakistan / onsite outside Pakistan / hybrid in Pakistan / hybrid
+outside Pakistan / unknown location policy) - purely for diagnostics
+and display. It does not change which postings get saved; that is
+still decided solely by `is_location_eligible` in discovery.filters.
 """
 
 import re
@@ -32,6 +46,33 @@ class RemoteEligibility(str, Enum):
     pakistan_eligible = "pakistan_eligible"
     region_restricted = "region_restricted"
     unknown = "unknown"
+
+
+class WorkplaceType(str, Enum):
+    """Whether a posting is remote, onsite, or hybrid - independent of
+    whether it's eligible for a Pakistan-based candidate. See
+    classify_workplace_type."""
+
+    remote = "remote"
+    onsite = "onsite"
+    hybrid = "hybrid"
+    unknown = "unknown"
+
+
+# The nine location categories this project's review asked diagnostics
+# to distinguish (see the module docstring). Kept as plain string
+# constants, not a second Enum, since they're a derived combination of
+# RemoteEligibility x WorkplaceType x "mentions Pakistan", not a new
+# independent piece of source data.
+LOCATION_CATEGORY_WORLDWIDE_REMOTE = "worldwide_remote"
+LOCATION_CATEGORY_REMOTE_PAKISTAN_ACCEPTED = "remote_pakistan_accepted"
+LOCATION_CATEGORY_REMOTE_UNKNOWN_ELIGIBILITY = "remote_unknown_eligibility"
+LOCATION_CATEGORY_REGION_RESTRICTED_REMOTE = "region_restricted_remote"
+LOCATION_CATEGORY_ONSITE_PAKISTAN = "onsite_pakistan"
+LOCATION_CATEGORY_ONSITE_OUTSIDE_PAKISTAN = "onsite_outside_pakistan"
+LOCATION_CATEGORY_HYBRID_PAKISTAN = "hybrid_pakistan"
+LOCATION_CATEGORY_HYBRID_OUTSIDE_PAKISTAN = "hybrid_outside_pakistan"
+LOCATION_CATEGORY_UNKNOWN_POLICY = "unknown_location_policy"
 
 
 # City buckets matching the project's ranking weights (see
@@ -155,9 +196,22 @@ def eligibility_from_country_allowlist(allowed_countries: list[str] | None) -> R
 
 def eligibility_from_free_text(location: str | None) -> RemoteEligibility:
     """Best-effort classification for sources that only give a single
-    free-text location string (Greenhouse, Lever). A bare "Remote" is
-    worldwide; "Remote, <specific place>" is not, unless that place is
-    Pakistan."""
+    free-text location string (Greenhouse, Lever).
+
+    A bare, unqualified "Remote" is deliberately classified `unknown`,
+    not `worldwide` - a live review of this project's own filtering
+    found this exact heuristic ("the word 'remote' alone means
+    worldwide, hence Pakistan-eligible") was the one place eligibility
+    was being inferred from the word "remote" alone, which the project
+    was explicitly told not to do. A company that only writes "Remote"
+    with no further qualifier in this field may still restrict to a
+    specific country elsewhere in the full listing; "unknown" is saved
+    and shown to the user for review (never silently dropped), exactly
+    like any other unknown-eligibility posting - it just isn't assumed
+    worldwide anymore. A location that *does* name a region explicitly
+    (e.g. "Remote, Worldwide") is unaffected by this and still resolves
+    via the worldwide-marker check below.
+    """
     if not location:
         return RemoteEligibility.unknown
 
@@ -168,9 +222,6 @@ def eligibility_from_free_text(location: str | None) -> RemoteEligibility:
         return RemoteEligibility.region_restricted
 
     if _any_match(_WORLDWIDE, location):
-        return RemoteEligibility.worldwide
-
-    if location.strip().lower() == "remote":
         return RemoteEligibility.worldwide
 
     return RemoteEligibility.unknown
@@ -200,6 +251,19 @@ def eligibility_from_jobicy_geo(job_geo: str | None) -> RemoteEligibility:
     return RemoteEligibility.region_restricted
 
 
+def eligibility_from_mustakbil_country(country: str | None) -> RemoteEligibility:
+    """Mustakbil.com's Pakistan-scoped RSS feed (see app.sources.mustakbil)
+    is requested with an explicit country filter, so `<country>` is
+    reliably "Pakistan" for every item it returns - but the field is
+    still read defensively (rather than assumed) in case the feed ever
+    changes shape or a future caller points this at an unfiltered feed."""
+    if not country:
+        return RemoteEligibility.unknown
+    if "pakistan" in country.lower():
+        return RemoteEligibility.pakistan_eligible
+    return RemoteEligibility.unknown
+
+
 def eligibility_from_wwr(region: str | None, country: str | None) -> RemoteEligibility:
     """We Work Remotely's RSS gives a `<region>` summary (e.g. "Anywhere
     in the World", "USA Only") and a more detailed `<country>` list."""
@@ -219,3 +283,93 @@ def eligibility_from_wwr(region: str | None, country: str | None) -> RemoteEligi
     if qualifier in AMBIGUOUS_REGION_WORDS:
         return RemoteEligibility.unknown
     return RemoteEligibility.region_restricted
+
+
+# Providers whose entire feed is, by the board's own nature, remote
+# postings only - their `location` text (a country allow-list or
+# region summary, not a workplace description) never literally says
+# "remote", so workplace type has to come from the provider, not the
+# text. Greenhouse/Lever/Ashby/SmartRecruiters are regular company ATS
+# boards that mix onsite, hybrid and remote roles, so for those the
+# free-text heuristic below is the only signal available.
+_REMOTE_ONLY_PROVIDERS = {"himalayas", "jobicy", "weworkremotely"}
+
+_HYBRID_MARKER = re.compile(r"\bhybrid\b", re.IGNORECASE)
+_REMOTE_MARKER = re.compile(r"\bremote\b|\banywhere\b", re.IGNORECASE)
+
+# A location whose ENTIRE value (not just a mention within it) is one
+# of these, with no city or office at all, cannot be a concrete onsite
+# address - the only coherent reading of an employer listing a bare
+# continent/region as "the location" is "remote, open anywhere in this
+# region". Confirmed by live review: Linear's Ashby board lists some
+# roles as exactly "North America" or "Europe" with no city, while
+# every one of its sibling Ashby boards (Ramp, OpenAI, Notion) that
+# *are* onsite always give a real city ("New York, NY (HQ)", "Tokyo,
+# Japan", ...) - so this is a safe, narrow addition, not a blanket
+# "any region word means remote" rule (a string merely *containing*
+# one of these alongside a city, e.g. "Paris, France (Europe HQ)",
+# would NOT match, since the comparison is exact-match on the whole
+# trimmed string).
+_BROAD_REGION_ONLY_VALUES = {
+    "north america",
+    "south america",
+    "europe",
+    "asia",
+    "africa",
+    "oceania",
+    "apac",
+    "emea",
+    "latam",
+    "americas",
+}
+
+
+def classify_workplace_type(location: str | None, provider: str) -> WorkplaceType:
+    """Remote vs onsite vs hybrid - independent of Pakistan eligibility.
+
+    `provider` is the adapter's own `.provider` string (e.g.
+    "greenhouse", "himalayas") - the caller (discovery.service) always
+    has this, since it is iterating sources one at a time, so no
+    adapter or RawJobPosting change was needed to thread it through.
+    """
+    if provider in _REMOTE_ONLY_PROVIDERS:
+        return WorkplaceType.remote
+    if not location:
+        return WorkplaceType.unknown
+    if _HYBRID_MARKER.search(location):
+        return WorkplaceType.hybrid
+    if _REMOTE_MARKER.search(location):
+        return WorkplaceType.remote
+    if location.strip().lower() in _BROAD_REGION_ONLY_VALUES:
+        return WorkplaceType.remote
+    # A concrete place (e.g. "San Francisco, CA (HQ)") with none of the
+    # above is the common Greenhouse/Lever/Ashby case for an onsite role.
+    return WorkplaceType.onsite
+
+
+def classify_location_category(
+    location: str | None, eligibility: RemoteEligibility, provider: str
+) -> str:
+    """Combines WorkplaceType and RemoteEligibility into the nine
+    display categories described in the module docstring. Diagnostics
+    and display only - never consulted by discovery.filters when
+    deciding what to save; see that module's `is_location_eligible`."""
+    workplace = classify_workplace_type(location, provider)
+    in_pakistan = mentions_pakistan(location or "")
+
+    if workplace == WorkplaceType.remote:
+        if eligibility == RemoteEligibility.worldwide:
+            return LOCATION_CATEGORY_WORLDWIDE_REMOTE
+        if eligibility == RemoteEligibility.pakistan_eligible:
+            return LOCATION_CATEGORY_REMOTE_PAKISTAN_ACCEPTED
+        if eligibility == RemoteEligibility.region_restricted:
+            return LOCATION_CATEGORY_REGION_RESTRICTED_REMOTE
+        return LOCATION_CATEGORY_REMOTE_UNKNOWN_ELIGIBILITY
+
+    if workplace == WorkplaceType.onsite:
+        return LOCATION_CATEGORY_ONSITE_PAKISTAN if in_pakistan else LOCATION_CATEGORY_ONSITE_OUTSIDE_PAKISTAN
+
+    if workplace == WorkplaceType.hybrid:
+        return LOCATION_CATEGORY_HYBRID_PAKISTAN if in_pakistan else LOCATION_CATEGORY_HYBRID_OUTSIDE_PAKISTAN
+
+    return LOCATION_CATEGORY_UNKNOWN_POLICY

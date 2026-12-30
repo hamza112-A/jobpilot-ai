@@ -8,6 +8,7 @@ from app.sources.greenhouse import GreenhouseAdapter
 from app.sources.himalayas import HimalayasAdapter
 from app.sources.jobicy import JobicyAdapter
 from app.sources.lever import LeverAdapter
+from app.sources.mustakbil import MustakbilAdapter
 from app.sources.weworkremotely import WeWorkRemotelyAdapter
 from tests.fakes import FakeAsyncClient, FakeResponse
 
@@ -320,6 +321,79 @@ def test_wwr_adapter_raises_on_malformed_xml():
 def test_wwr_adapter_raises_on_http_error():
     client = FakeAsyncClient({"weworkremotely.com": FakeResponse(503)})
     adapter = WeWorkRemotelyAdapter(identifier="feed", company_name="We Work Remotely")
+
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(adapter.fetch(client))
+
+
+_MUSTAKBIL_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+<item>
+<title><![CDATA[Laravel Developer Jobs in Lahore, Pakistan]]></title>
+<link>https://www.mustakbil.com/jobs/job/1440500</link>
+<guid>https://www.mustakbil.com/jobs/job/1440500</guid>
+<pubDate>Mon, 28 Dec 2026 19:00:00 +0000</pubDate>
+<category><![CDATA[Computer/Information Technology]]></category>
+<company><![CDATA[Acme Software]]></company>
+<city><![CDATA[Lahore]]></city>
+<country><![CDATA[Pakistan]]></country>
+<description><![CDATA[Build and maintain Laravel applications.]]></description>
+</item>
+<item>
+<title><![CDATA[Driver - Goods Transport Jobs in Giza, Egypt]]></title>
+<link>https://www.mustakbil.com/jobs/job/1440501</link>
+<guid>https://www.mustakbil.com/jobs/job/1440501</guid>
+<pubDate>Mon, 28 Dec 2026 19:05:00 +0000</pubDate>
+<category><![CDATA[Logistics]]></category>
+<company><![CDATA[Cairo Logistics]]></company>
+<city><![CDATA[Giza]]></city>
+<country><![CDATA[Egypt]]></country>
+<description><![CDATA[Drive goods across the region.]]></description>
+</item>
+<item>
+<title><![CDATA[Malformed item with no guid or link]]></title>
+<pubDate>Mon, 28 Dec 2026 19:10:00 +0000</pubDate>
+<city><![CDATA[Karachi]]></city>
+<country><![CDATA[Pakistan]]></country>
+</item>
+</channel>
+</rss>
+"""
+
+
+def test_mustakbil_adapter_normalizes_postings():
+    client = FakeAsyncClient({"rss.mustakbil.com": FakeResponse(200, text=_MUSTAKBIL_RSS)})
+    adapter = MustakbilAdapter(identifier="feed", company_name="Mustakbil")
+
+    postings = asyncio.run(adapter.fetch(client))
+
+    # The malformed item (no guid and no link) is skipped, not crashed on.
+    assert len(postings) == 2
+
+    lahore_job = postings[0]
+    assert lahore_job.title == "Laravel Developer Jobs in Lahore, Pakistan"
+    assert lahore_job.company == "Acme Software"
+    assert lahore_job.location == "Lahore, Pakistan"
+    assert lahore_job.eligibility == RemoteEligibility.pakistan_eligible
+    assert lahore_job.posted_at is not None
+
+    egypt_job = postings[1]
+    assert egypt_job.location == "Giza, Egypt"
+    assert egypt_job.eligibility == RemoteEligibility.unknown
+
+
+def test_mustakbil_adapter_raises_on_malformed_xml():
+    client = FakeAsyncClient({"rss.mustakbil.com": FakeResponse(200, text="<rss><channel><item>")})
+    adapter = MustakbilAdapter(identifier="feed", company_name="Mustakbil")
+
+    with pytest.raises(ValueError):
+        asyncio.run(adapter.fetch(client))
+
+
+def test_mustakbil_adapter_raises_on_http_error():
+    client = FakeAsyncClient({"rss.mustakbil.com": FakeResponse(503)})
+    adapter = MustakbilAdapter(identifier="feed", company_name="Mustakbil")
 
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(adapter.fetch(client))

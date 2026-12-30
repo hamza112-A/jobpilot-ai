@@ -38,8 +38,14 @@ def get_source_health(db: Session) -> list[dict]:
                 "last_successful_at": latest_success.finished_at if latest_success else None,
                 "last_status": latest.status.value if latest else None,
                 "jobs_fetched": latest.fetched_count if latest else None,
+                "jobs_matched": latest.matched_count if latest else None,
                 "jobs_created": latest.new_job_count if latest else None,
                 "jobs_updated": latest.updated_job_count if latest else None,
+                "jobs_rejected_role": latest.rejected_role_count if latest else None,
+                "jobs_rejected_level": latest.rejected_level_count if latest else None,
+                "jobs_rejected_location": latest.rejected_location_count if latest else None,
+                "last_error": latest.error_message if latest and latest.status == RunStatus.failed else None,
+                "classification_breakdown": latest.classification_breakdown if latest else None,
             }
         )
     return health

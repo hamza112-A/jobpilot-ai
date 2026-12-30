@@ -162,3 +162,38 @@ roadmap and should not be added without revisiting `PRODUCT_REQUIREMENTS.md`
 first: automatic application submission, multi-user accounts, resume file
 upload/parsing (profile is filled via structured form), mobile UI, or
 deployment to any hosted environment beyond the user's own machine.
+
+## 6. What Was Actually Built (Phase Numbers as Implemented)
+
+Real implementation diverged from the phase numbering above once source
+research (no Pakistani board has a public API; no Playwright source was
+ultimately needed, since enough API/RSS-based sources existed) and later
+direct instructions reordered the work. For the true record, matched
+against this document's intent:
+
+- **Phases 0–4** (scaffolding, data model/profile, first source, scheduling,
+  rule-based scoring **and** optional Groq AI enrichment) were completed
+  and verified before this roadmap's Phase 5–8 work began — AI enrichment
+  (originally planned as Phase 7) was pulled forward into Phase 4, since it
+  only ever layers on top of the rule-based scorer and testing it earlier
+  surfaced caching/failure-handling issues sooner.
+- **Phase 5 — Application Tracking**: built as originally scoped here:
+  full status lifecycle, notes, history, dashboard. 161 backend tests
+  passing at this point.
+- **Phase 6 — Expanded Job Discovery** (not "second source via Playwright"
+  as originally planned — no ToS-compliant Pakistani source needed it, and
+  two more API-based sources, Ashby and SmartRecruiters, were found
+  instead): added cross-source duplicate flagging, fetch retry/backoff, and
+  expanded role/level keyword coverage.
+- **Phase 7 — Smarter Job Intelligence** (not in this document's original
+  numbering at all — added per later, more detailed instructions): skill
+  synonyms, structured requirement extraction, quality warnings, Groq
+  token/rate controls.
+- **Phase 8 — Notifications, Analytics & Final Release**: optional email
+  notifications, a live analytics view, CSV export, a CORS tightening pass,
+  and this documentation update. 226 backend tests passing at completion.
+
+See the project's final consolidated report (delivered alongside this
+update) for full test results, live-verification notes, and an honest
+readiness assessment — not reproduced here to avoid this document going
+stale the next time code changes.

@@ -7,12 +7,18 @@ from app.sources.base import BaseJobSourceAdapter, RawJobPosting
 
 HIMALAYAS_API_BASE = "https://himalayas.app/jobs/api"
 
-# This feed has 100k+ total jobs and is ordered newest-first; scanning
-# all of it every run would be wasteful and pointless, since anything
-# older than MAX_POSTING_AGE_DAYS (see discovery.filters) is discarded
-# downstream anyway. Bounding the page count trades completeness over
-# very old jobs for staying within the project's resource budget.
-DEFAULT_MAX_PAGES = 3
+# This feed has 100k+ total jobs and is ordered newest-first, so
+# scanning all of it every run would still be wasteful - bounding the
+# page count trades completeness over very old jobs for staying within
+# the project's resource budget. The bound was raised from 3 to 5 pages
+# (300 -> 500 jobs/run) after a later review found this project's real
+# bottleneck was role/seniority/location matching, not staleness -
+# posting age is no longer a save-time filter at all (see
+# discovery.filters), so a page further back is no longer fetched for
+# nothing: anything that passes the other filters is retained and
+# shown under the "extended"/"all" freshness tiers. This is the same
+# already-reviewed feed, just more of it - not a new, unvetted source.
+DEFAULT_MAX_PAGES = 5
 DEFAULT_PAGE_SIZE = 100
 
 

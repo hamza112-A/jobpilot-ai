@@ -48,5 +48,55 @@ def test_scheduler_status_reflects_last_discovery_run_and_source_health(client, 
     by_name = {s["source_name"]: s for s in body["sources"]}
     assert by_name["GitLab"]["last_status"] == "succeeded"
     assert by_name["GitLab"]["jobs_fetched"] == 0
+    assert by_name["GitLab"]["jobs_matched"] == 0
+    assert by_name["GitLab"]["jobs_rejected_role"] == 0
+    assert by_name["GitLab"]["jobs_rejected_level"] == 0
+    assert by_name["GitLab"]["jobs_rejected_location"] == 0
+    assert by_name["GitLab"]["last_error"] is None
     assert by_name["GitLab"]["last_attempted_at"] is not None
     assert by_name["GitLab"]["last_successful_at"] is not None
+
+
+def test_scheduler_status_reports_rejection_breakdown_and_last_error(db_session, monkeypatch, client):
+    from app.discovery import service as discovery_service
+    from app.discovery.eligibility import RemoteEligibility
+    from app.models import TriggeredBy
+    from app.sources.base import RawJobPosting
+    import asyncio
+
+    class _FakeAdapter:
+        async def fetch(self, http_client):
+            return [
+                RawJobPosting(
+                    external_id="a",
+                    title="Marketing Manager",
+                    company="Acme",
+                    location="Remote",
+                    description=None,
+                    url="https://example.test/jobs/a",
+                    posted_at=None,
+                    eligibility=RemoteEligibility.worldwide,
+                )
+            ]
+
+    monkeypatch.setattr(
+        discovery_service,
+        "CONFIGURED_SOURCES",
+        [{"name": "Diag Test Co", "provider": "greenhouse", "identifier": "diag-test"}],
+    )
+    monkeypatch.setattr(discovery_service, "get_adapter", lambda *a, **k: _FakeAdapter())
+
+    from tests.fakes import FakeAsyncClient
+
+    asyncio.run(discovery_service.run_discovery(db_session, FakeAsyncClient({}), TriggeredBy.manual))
+
+    res = client.get("/scheduler/status")
+    by_name = {s["source_name"]: s for s in res.json()["sources"]}
+    assert by_name["Diag Test Co"]["jobs_fetched"] == 1
+    assert by_name["Diag Test Co"]["jobs_matched"] == 0
+    assert by_name["Diag Test Co"]["jobs_rejected_role"] == 1
+
+    breakdown = by_name["Diag Test Co"]["classification_breakdown"]
+    assert breakdown["role_matched"] == 0
+    assert breakdown["sample_rejected"][0]["title"] == "Marketing Manager"
+    assert breakdown["sample_rejected"][0]["reason"] == "no_role_match"

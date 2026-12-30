@@ -10,7 +10,10 @@ from app.sources.base import BaseJobSourceAdapter, RawJobPosting
 # go against their own current guidance.
 JOBICY_API_URL = "https://jobicy.com/api/jobs"
 
-DEFAULT_MAX_PAGES = 3
+# See himalayas.py's DEFAULT_MAX_PAGES comment for why this was raised
+# from 3 to 5: posting age is no longer a save-time filter, so a page
+# further back is no longer fetched for nothing.
+DEFAULT_MAX_PAGES = 5
 DEFAULT_PAGE_SIZE = 100
 
 

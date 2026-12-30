@@ -16,8 +16,23 @@ import httpx
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.discovery.filters import compute_priority_score, passes_filters
-from app.models import DiscoveryRun, Job, JobSource, RunStatus, SourceExecution, SourceType, TriggeredBy
+from app.discovery.duplicates import find_cross_source_duplicate
+from app.discovery.filters import classify_posting, compute_priority_score
+from app.discovery.retry import fetch_with_retry
+from app.matching.requirements_service import compute_and_save_requirements
+from app.notifications.service import notify_new_matches
+from app.matching.service import compute_and_save_match, get_or_create_weights
+from app.models import (
+    CandidateProfile,
+    DiscoveryRun,
+    Job,
+    JobSource,
+    MatchingWeights,
+    RunStatus,
+    SourceExecution,
+    SourceType,
+    TriggeredBy,
+)
 from app.sources.base import RawJobPosting
 from app.sources.config import CONFIGURED_SOURCES
 from app.sources.registry import get_adapter
@@ -53,13 +68,23 @@ def ensure_configured_sources(db: Session) -> list[JobSource]:
     return sources
 
 
-def _save_or_touch_job(db: Session, source: JobSource, raw: RawJobPosting) -> str:
+def _save_or_touch_job(
+    db: Session,
+    source: JobSource,
+    raw: RawJobPosting,
+    profile: CandidateProfile | None,
+    weights: MatchingWeights,
+) -> str:
     """Persist raw as a new Job row, or update an existing one.
 
     Returns "created", "updated", or "skipped_duplicate_race". The
     existence check here is a fast path; the database's partial unique
     indexes (not this check) are what actually guarantee no duplicate
     ever lands in the table, including under concurrent runs.
+
+    The rule-based match is (re)computed for every job here, created
+    or updated, per Part B.9: a job is never skipped just for scoring
+    low, so the score always needs to exist in the first place.
     """
     existing = (
         db.query(Job)
@@ -82,6 +107,11 @@ def _save_or_touch_job(db: Session, source: JobSource, raw: RawJobPosting) -> st
         existing.remote_eligibility = raw.eligibility
         existing.priority_score = priority_score
         db.commit()
+        compute_and_save_requirements(db, existing)
+        db.commit()
+        if profile is not None:
+            compute_and_save_match(db, profile, existing, weights)
+            db.commit()
         return "updated"
 
     job = Job(
@@ -105,11 +135,32 @@ def _save_or_touch_job(db: Session, source: JobSource, raw: RawJobPosting) -> st
         # guard, this is just a graceful fallback.
         db.rollback()
         return "skipped_duplicate_race"
+
+    # Checked only on first insert, not on every later "touch" of an
+    # already-known job - the question "does this look like a job we
+    # already have from another source" only needs answering once.
+    duplicate = find_cross_source_duplicate(db, source_id=source.id, title=job.title, company=job.company)
+    if duplicate is not None:
+        job.possible_duplicate = True
+        duplicate.possible_duplicate = True
+        db.commit()
+
+    compute_and_save_requirements(db, job)
+    db.commit()
+
+    if profile is not None:
+        compute_and_save_match(db, profile, job, weights)
+        db.commit()
     return "created"
 
 
 async def _run_source(
-    db: Session, client: httpx.AsyncClient, discovery_run: DiscoveryRun, source: JobSource
+    db: Session,
+    client: httpx.AsyncClient,
+    discovery_run: DiscoveryRun,
+    source: JobSource,
+    profile: CandidateProfile | None,
+    weights: MatchingWeights,
 ) -> dict:
     execution = SourceExecution(
         discovery_run_id=discovery_run.id,
@@ -131,19 +182,43 @@ async def _run_source(
             "matched": 0,
             "created": 0,
             "updated": 0,
+            "rejected_role": 0,
+            "rejected_level": 0,
+            "rejected_location": 0,
         }
 
-    result = {"source": source.name, "fetched": 0, "matched": 0, "created": 0, "updated": 0}
+    result = {
+        "source": source.name,
+        "fetched": 0,
+        "matched": 0,
+        "created": 0,
+        "updated": 0,
+        "rejected_role": 0,
+        "rejected_level": 0,
+        "rejected_location": 0,
+    }
+    breakdown = _new_breakdown()
     try:
         adapter = get_adapter(source.provider, source.identifier, source.name)
-        raw_postings = await adapter.fetch(client)
+        raw_postings = await fetch_with_retry(lambda: adapter.fetch(client), source_name=source.name)
         result["fetched"] = len(raw_postings)
 
         for raw in raw_postings:
-            if not passes_filters(raw):
+            classification = classify_posting(raw, source.provider)
+            _record_classification(breakdown, raw, classification)
+
+            reason = classification.rejection_reason
+            if reason == "no_role_match":
+                result["rejected_role"] += 1
+                continue
+            if reason == "no_level_match":
+                result["rejected_level"] += 1
+                continue
+            if reason == "region_restricted":
+                result["rejected_location"] += 1
                 continue
             result["matched"] += 1
-            outcome = _save_or_touch_job(db, source, raw)
+            outcome = _save_or_touch_job(db, source, raw, profile, weights)
             if outcome == "created":
                 result["created"] += 1
             elif outcome == "updated":
@@ -153,6 +228,11 @@ async def _run_source(
         execution.fetched_count = result["fetched"]
         execution.new_job_count = result["created"]
         execution.updated_job_count = result["updated"]
+        execution.matched_count = result["matched"]
+        execution.rejected_role_count = result["rejected_role"]
+        execution.rejected_level_count = result["rejected_level"]
+        execution.rejected_location_count = result["rejected_location"]
+        execution.classification_breakdown = breakdown
         execution.finished_at = datetime.now(timezone.utc)
         db.commit()
         result["status"] = "succeeded"
@@ -166,12 +246,53 @@ async def _run_source(
         execution.fetched_count = result["fetched"]
         execution.new_job_count = result["created"]
         execution.updated_job_count = result["updated"]
+        execution.matched_count = result["matched"]
+        execution.rejected_role_count = result["rejected_role"]
+        execution.rejected_level_count = result["rejected_level"]
+        execution.rejected_location_count = result["rejected_location"]
+        execution.classification_breakdown = breakdown
         execution.error_message = error_message[:2000]
         execution.finished_at = datetime.now(timezone.utc)
         db.commit()
         result["status"] = "failed"
         result["error"] = error_message
     return result
+
+
+# How many representative rejected listings to keep per source, per
+# run - enough to spot a false negative by eye, small enough to never
+# turn this into a bulk data dump. Only title/location/reason are
+# kept - the same fields a job's own public listing already shows.
+_MAX_SAMPLE_REJECTED = 5
+
+
+def _new_breakdown() -> dict:
+    return {
+        "role_matched": 0,
+        "seniority": {},
+        "location": {},
+        "sample_rejected": [],
+    }
+
+
+def _record_classification(breakdown: dict, raw: RawJobPosting, classification) -> None:
+    if classification.role_matched:
+        breakdown["role_matched"] += 1
+
+    seniority_counts = breakdown["seniority"]
+    seniority_counts[classification.seniority_bucket] = seniority_counts.get(classification.seniority_bucket, 0) + 1
+
+    location_counts = breakdown["location"]
+    location_counts[classification.location_category] = location_counts.get(classification.location_category, 0) + 1
+
+    if classification.rejection_reason is not None and len(breakdown["sample_rejected"]) < _MAX_SAMPLE_REJECTED:
+        breakdown["sample_rejected"].append(
+            {
+                "title": raw.title,
+                "location": raw.location,
+                "reason": classification.rejection_reason,
+            }
+        )
 
 
 async def run_discovery(db: Session, client: httpx.AsyncClient, triggered_by: TriggeredBy) -> dict:
@@ -196,10 +317,13 @@ async def run_discovery(db: Session, client: httpx.AsyncClient, triggered_by: Tr
     sources = ensure_configured_sources(db)
     enabled_sources = [s for s in sources if s.enabled]
 
+    profile = db.query(CandidateProfile).order_by(CandidateProfile.id).first()
+    weights = get_or_create_weights(db)
+
     source_results = []
     try:
         for source in enabled_sources:
-            source_results.append(await _run_source(db, client, discovery_run, source))
+            source_results.append(await _run_source(db, client, discovery_run, source, profile, weights))
         discovery_run.status = RunStatus.succeeded
     except Exception:  # noqa: BLE001 - orchestration-level safety net; per-source failures are already handled in _run_source
         db.rollback()
@@ -208,6 +332,12 @@ async def run_discovery(db: Session, client: httpx.AsyncClient, triggered_by: Tr
     finally:
         discovery_run.finished_at = datetime.now(timezone.utc)
         db.commit()
+
+    try:
+        notify_new_matches(db)
+    except Exception:  # noqa: BLE001 - a notification failure must never affect discovery's own result
+        db.rollback()
+        logger.exception("Notification digest failed after discovery run %s", discovery_run.id)
 
     return {
         "discovery_run_id": discovery_run.id,

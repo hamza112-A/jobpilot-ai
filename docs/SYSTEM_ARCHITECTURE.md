@@ -296,3 +296,41 @@ Documented here so they aren't silently designed-in prematurely:
   upgrade over keyword-based rule scoring.
 - Local LLM inference (e.g., via Ollama) as a fallback if Groq's free tier
   becomes insufficient — rejected for MVP due to the RAM constraint.
+
+## 9. As-Built Additions (Phases 5–8)
+
+Components added after the sections above were written, kept consistent
+with the same principles (rule-based before AI, nothing fabricated, nothing
+automated without user action):
+
+- **`app/applications/`** — `JobApplication`/`ApplicationStatusHistory`/
+  `ApplicationNote` tables; one application per job enforced by a unique
+  constraint on `job_applications.job_id`, not just application logic.
+- **`app/sources/ashby.py`, `app/sources/smartrecruiters.py`** — two more
+  source adapters, both using the providers' own public, unauthenticated
+  posting APIs (confirmed by direct testing, not assumed from docs alone).
+- **`app/discovery/duplicates.py`** — a conservative, exact-match (case/
+  whitespace-insensitive title+company) cross-source duplicate flag; never
+  excludes a posting, only flags it, to avoid false-positive merges.
+- **`app/discovery/retry.py`** — exponential-backoff retry wrapper around
+  each source's fetch, limited to transient failures (timeout, connect
+  error, 429, 5xx); anything else (404, malformed shape) fails fast.
+- **`app/matching/skill_synonyms.py`, `extraction.py`, `quality.py`,
+  `requirements_service.py`** — skill-synonym-aware matching, best-effort
+  structured requirement extraction (years of experience, education,
+  salary, sponsorship, deadline — all regex-based over free text, all
+  nullable), and quality warnings (unpaid internship, payment-request/scam
+  signals, missing company, URL-shortener apply links). Stored on a new
+  `job_requirements` table, one row per job, computed once at discovery
+  time (not per-candidate).
+- **`app/notifications/`** — optional SMTP email digest (stdlib `smtplib`,
+  no new dependency), gated by a score threshold and a minimum interval
+  between digests; a `Job.notified_at` column prevents ever notifying about
+  the same job twice.
+- **`app/analytics/`** — a single aggregation endpoint
+  (`GET /analytics/overview`) computing every figure live from the
+  database, with an optional date-range filter.
+- **CORS tightened** from `allow_origins=["*"]` to the frontend's own
+  configured origin (`CORS_ALLOWED_ORIGINS`), since this backend has no
+  authentication of its own and CORS is the only thing limiting which
+  browser pages may call it.
