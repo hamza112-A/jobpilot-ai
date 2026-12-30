@@ -75,6 +75,17 @@ def test_free_text_specific_other_country_is_restricted():
     assert eligibility_from_free_text("London, UK") == RemoteEligibility.region_restricted
 
 
+def test_free_text_countries_added_by_later_audit_are_restricted():
+    # Added after a live audit found these as the sole named location
+    # on real postings (Jobicy's "LLM Engineer - Post-Training (Remote
+    # - Sweden/Italy/Portugal)"; Egypt on a non-Pakistan Mustakbil
+    # posting) that were previously falling through to `unknown`.
+    assert eligibility_from_free_text("Remote - Sweden") == RemoteEligibility.region_restricted
+    assert eligibility_from_free_text("Remote - Italy") == RemoteEligibility.region_restricted
+    assert eligibility_from_free_text("Remote - Portugal") == RemoteEligibility.region_restricted
+    assert eligibility_from_free_text("Cairo, Egypt") == RemoteEligibility.region_restricted
+
+
 def test_free_text_worldwide_markers():
     assert eligibility_from_free_text("Remote - Worldwide") == RemoteEligibility.worldwide
     assert eligibility_from_free_text("Anywhere") == RemoteEligibility.worldwide

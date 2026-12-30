@@ -9,11 +9,22 @@ from sqlalchemy import select
 
 from app.db import get_db
 from app.dependencies import get_http_client
+from app.imports.email_parser import extract_job_urls_from_email
+from app.imports.email_poller import is_configured as email_ingestion_configured
+from app.imports.email_poller import poll_email_for_job_urls
 from app.imports.fetcher import fetch_job_preview
 from app.imports.service import DuplicateImportError, save_imported_job
 from app.models import Job
 from app.routers.jobs import _to_job_out
-from app.schemas import JobImportConfirmRequest, JobImportPreviewOut, JobImportPreviewRequest, JobOut
+from app.schemas import (
+    EmailExtractUrlsOut,
+    EmailExtractUrlsRequest,
+    EmailPollResultOut,
+    JobImportConfirmRequest,
+    JobImportPreviewOut,
+    JobImportPreviewRequest,
+    JobOut,
+)
 
 router = APIRouter(prefix="/jobs/import", tags=["jobs"])
 
@@ -69,3 +80,27 @@ def confirm_import(request: JobImportConfirmRequest, db: Session = Depends(get_d
         .where(Job.id == job.id)
     ).scalar_one()
     return _to_job_out(job)
+
+
+@router.post("/email/extract-urls", response_model=EmailExtractUrlsOut)
+def extract_email_urls(request: EmailExtractUrlsRequest) -> EmailExtractUrlsOut:
+    """Never saves anything - returns candidate job-posting URLs found
+    in the pasted/uploaded email content for the user to import one at
+    a time via /preview + /confirm, same as any other manually-found
+    URL. See app.imports.email_parser for why this is URL-extraction
+    only, not direct field parsing from the email body."""
+    urls = extract_job_urls_from_email(request.content)
+    return EmailExtractUrlsOut(urls=urls)
+
+
+@router.post("/email/poll", response_model=EmailPollResultOut)
+def poll_email(limit: int = 20) -> EmailPollResultOut:
+    """Manually triggers one IMAP poll (see app.imports.email_poller) -
+    there is no background/scheduled polling, by design: this stays an
+    explicit, user-initiated action, the same "never applies
+    automatically" guarantee the rest of manual import already gives.
+    `configured=False` (not an error) when no IMAP mailbox is set up."""
+    if not email_ingestion_configured():
+        return EmailPollResultOut(configured=False, messages=[])
+    messages = poll_email_for_job_urls(limit=limit)
+    return EmailPollResultOut(configured=True, messages=messages)

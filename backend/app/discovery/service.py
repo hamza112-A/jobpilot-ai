@@ -74,13 +74,19 @@ def _save_or_touch_job(
     raw: RawJobPosting,
     profile: CandidateProfile | None,
     weights: MatchingWeights,
-) -> str:
+) -> tuple[str, bool]:
     """Persist raw as a new Job row, or update an existing one.
 
-    Returns "created", "updated", or "skipped_duplicate_race". The
-    existence check here is a fast path; the database's partial unique
-    indexes (not this check) are what actually guarantee no duplicate
-    ever lands in the table, including under concurrent runs.
+    Returns (outcome, is_cross_source_duplicate) where outcome is
+    "created", "updated", or "skipped_duplicate_race". The existence
+    check here is a fast path; the database's partial unique indexes
+    (not this check) are what actually guarantee no duplicate ever
+    lands in the table, including under concurrent runs.
+    `is_cross_source_duplicate` is only ever True alongside "created" -
+    see app.discovery.duplicates.find_cross_source_duplicate - and lets
+    the caller report how many of this run's genuinely-new postings
+    looked like ones already known from a different source (Part D's
+    "Duplicates" diagnostic), without re-querying for it.
 
     The rule-based match is (re)computed for every job here, created
     or updated, per Part B.9: a job is never skipped just for scoring
@@ -112,7 +118,7 @@ def _save_or_touch_job(
         if profile is not None:
             compute_and_save_match(db, profile, existing, weights)
             db.commit()
-        return "updated"
+        return "updated", False
 
     job = Job(
         source_id=source.id,
@@ -134,7 +140,7 @@ def _save_or_touch_job(
         # our lookup and our commit; the DB constraint is the real
         # guard, this is just a graceful fallback.
         db.rollback()
-        return "skipped_duplicate_race"
+        return "skipped_duplicate_race", False
 
     # Checked only on first insert, not on every later "touch" of an
     # already-known job - the question "does this look like a job we
@@ -151,7 +157,7 @@ def _save_or_touch_job(
     if profile is not None:
         compute_and_save_match(db, profile, job, weights)
         db.commit()
-    return "created"
+    return "created", duplicate is not None
 
 
 async def _run_source(
@@ -182,6 +188,7 @@ async def _run_source(
             "matched": 0,
             "created": 0,
             "updated": 0,
+            "duplicates": 0,
             "rejected_role": 0,
             "rejected_level": 0,
             "rejected_location": 0,
@@ -193,6 +200,7 @@ async def _run_source(
         "matched": 0,
         "created": 0,
         "updated": 0,
+        "duplicates": 0,
         "rejected_role": 0,
         "rejected_level": 0,
         "rejected_location": 0,
@@ -218,9 +226,11 @@ async def _run_source(
                 result["rejected_location"] += 1
                 continue
             result["matched"] += 1
-            outcome = _save_or_touch_job(db, source, raw, profile, weights)
+            outcome, is_duplicate = _save_or_touch_job(db, source, raw, profile, weights)
             if outcome == "created":
                 result["created"] += 1
+                if is_duplicate:
+                    result["duplicates"] += 1
             elif outcome == "updated":
                 result["updated"] += 1
 
@@ -228,6 +238,7 @@ async def _run_source(
         execution.fetched_count = result["fetched"]
         execution.new_job_count = result["created"]
         execution.updated_job_count = result["updated"]
+        execution.duplicate_count = result["duplicates"]
         execution.matched_count = result["matched"]
         execution.rejected_role_count = result["rejected_role"]
         execution.rejected_level_count = result["rejected_level"]
@@ -246,6 +257,7 @@ async def _run_source(
         execution.fetched_count = result["fetched"]
         execution.new_job_count = result["created"]
         execution.updated_job_count = result["updated"]
+        execution.duplicate_count = result["duplicates"]
         execution.matched_count = result["matched"]
         execution.rejected_role_count = result["rejected_role"]
         execution.rejected_level_count = result["rejected_level"]
@@ -271,6 +283,17 @@ def _new_breakdown() -> dict:
         "role_matched": 0,
         "seniority": {},
         "location": {},
+        # Separate from "location" above: that dict counts every
+        # fetched posting's location category regardless of outcome
+        # (so a rejected sales job in Lahore still counts toward
+        # "onsite_pakistan" there, which is correct for "why were
+        # things rejected" diagnostics but would misleadingly inflate
+        # a "Pakistani opportunities found" count). This one only ever
+        # counts postings that passed every filter and were actually
+        # matched/saved - see app.discovery.health for how it turns
+        # into the pakistani_opportunities/pakistan_eligible_remote
+        # numbers Part D's reporting asked for.
+        "matched_location": {},
         "sample_rejected": [],
     }
 
@@ -284,6 +307,12 @@ def _record_classification(breakdown: dict, raw: RawJobPosting, classification) 
 
     location_counts = breakdown["location"]
     location_counts[classification.location_category] = location_counts.get(classification.location_category, 0) + 1
+
+    if classification.rejection_reason is None:
+        matched_location_counts = breakdown["matched_location"]
+        matched_location_counts[classification.location_category] = (
+            matched_location_counts.get(classification.location_category, 0) + 1
+        )
 
     if classification.rejection_reason is not None and len(breakdown["sample_rejected"]) < _MAX_SAMPLE_REJECTED:
         breakdown["sample_rejected"].append(

@@ -58,6 +58,22 @@ concern with three tiers (recent/extended/all - see
 passes_freshness_tier and the /jobs `freshness` query param), so older
 jobs are retained, not discarded, and the UI's default view still only
 shows the same ~7-day window as before.
+
+A later audit (triggered by adding the Mustakbil source and inspecting
+its real yield) re-ran this same live-data review and found role
+matching, specifically, to be the single largest rejection bucket
+across every configured source (roughly 80% of all fetched postings in
+one real run). Most of that bucket is correctly-excluded unrelated work
+(sales, support, finance, hardware) - see _ROLE_PATTERNS' comments for
+the small number of real misses this found and fixed (ML internships,
+Computer Vision, Forward Deployed Engineer, software QA/testing, data/
+mobile/iOS/Android engineering) - each added narrowly, qualified by an
+engineering role word, specifically to avoid repeating the earlier
+bare-"ai"/bare-"api" false-positive mistakes this module already
+documents. The same audit found "Software Engineer I" - an industry-
+standard entry-level tier suffix - was being rejected at the seniority
+step because it carries no junior keyword in its title at all; see
+_has_roman_numeral_one_suffix.
 """
 
 import re
@@ -115,7 +131,20 @@ _ROLE_PATTERNS = [
         r"\bapplied\s+ai\b",
         r"machine\s+learning",
         r"artificial\s+intelligence",
-        r"\bml\s+engineer\b",
+        # Broadened from the original "\bml\s+engineer\b" only - a live
+        # audit (fetching every configured source and classifying every
+        # real posting, not assumptions) found a genuine internship
+        # title, "ML Intern", that the old engineer-only pattern missed
+        # entirely (role_matched=False), even though "ML" is just as
+        # unambiguous here as "AI" is above.
+        r"\bml\s+(engineer|intern|developer|researcher|scientist)\b",
+        # "Computer Vision Engineer" (a real Mustakbil posting,
+        # "Padel Computer Vision Engineer") is an AI/software discipline
+        # just like machine learning - qualified by an engineering role
+        # word for the same reason the AI/ML patterns above are, so a
+        # bare "computer vision" mention elsewhere (e.g. a hardware
+        # product description) is never enough on its own.
+        r"computer\s+vision\s+(engineer|developer|researcher|scientist)\b",
         # Generic "developer"/"programmer" titles that don't happen to
         # include the word "software" (e.g. "Junior Developer",
         # "Graduate Developer", "Python Developer", "API Developer") -
@@ -134,6 +163,36 @@ _ROLE_PATTERNS = [
         # that risk is judged worth taking for an explicitly requested
         # title rather than leaving it unmatched.
         r"\bproduct\s+engineer\b",
+        # "Forward Deployed Engineer" is a real, recurring software
+        # engineering title at multiple configured sources (OpenAI,
+        # Coinbase, Notion, and a Mustakbil Lahore posting) - these
+        # engineers write integration/implementation code for clients;
+        # it was being rejected outright (no_role_match) purely because
+        # it doesn't contain any of "engineer"'s usual qualifiers.
+        r"forward\s+deployed\s+engineer",
+        # Software testing/QA is a standard, fresh-grad-friendly entry
+        # point into a software engineering career (a real Mustakbil
+        # posting, "QA/ Software Tester", and a real GitLab posting,
+        # "Quality Assurance Engineer", were both rejected). Deliberately
+        # NOT a bare "quality assurance" or "qa" alone - live audit data
+        # also contained non-software QA roles ("Medical QA Specialist",
+        # "Quality Assurance Manager" at an energy-deregulation company)
+        # that must stay excluded, so this requires the phrase to name
+        # software/engineering testing specifically.
+        r"software\s+test(er|ing)\b",
+        r"\bqa\s+(engineer|automation)\b",
+        r"quality\s+assurance\s+engineer\b",
+        r"\bsdet\b",
+        # Mobile and data engineering are software engineering
+        # disciplines in their own right (real postings: Coinbase's
+        # "Senior Mobile Engineer", "Staff Data Engineer"; Himalayas'
+        # "Senior AI Agent Engineer" category also had a plain "Data
+        # Engineer") - distinct titles from, but as legitimate as,
+        # "Backend Engineer" above.
+        r"\bdata\s+engineer\b",
+        r"\bmobile\s+engineer\b",
+        r"\bios\s+engineer\b",
+        r"\bandroid\s+engineer\b",
     ]
 ]
 
@@ -159,6 +218,22 @@ _LEVEL_PATTERNS = [
         r"\bcampus\s+hire\b",
     ]
 ]
+
+# A title ending in a bare, standalone "I" (e.g. "Software Engineer I",
+# "Data Analyst I") is an industry-standard entry-level tier designation,
+# distinct from "II"/"III"/"IV" which are explicitly NOT entry-level.
+# Case-sensitive and checked separately from _LEVEL_PATTERNS (which is
+# case-insensitive): lowercasing would make this match the pronoun "i"
+# at the end of any ordinary lowercased title, which no real posting
+# title would end on. Requires a word boundary immediately before the
+# "I" so it can never match the tail end of a word like "API" or
+# "Wifi" (no boundary between two adjacent word characters) - only a
+# genuinely separate, space-preceded "I" token.
+_ROMAN_NUMERAL_I_SUFFIX_RE = re.compile(r"\bI$")
+
+
+def _has_roman_numeral_one_suffix(title: str) -> bool:
+    return bool(_ROMAN_NUMERAL_I_SUFFIX_RE.search(title.strip()))
 
 # A title containing one of these is excluded regardless of anything
 # the description says - an employer's own explicit seniority label is
@@ -269,7 +344,7 @@ def matches_role(title: str, description: str | None = None) -> bool:
 
 
 def matches_level(title: str) -> bool:
-    return _any_match(_LEVEL_PATTERNS, title)
+    return _any_match(_LEVEL_PATTERNS, title) or _has_roman_numeral_one_suffix(title)
 
 
 def classify_seniority(title: str, description: str | None) -> tuple[bool, str]:

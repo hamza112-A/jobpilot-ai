@@ -34,6 +34,7 @@ type DiscoveryResult = {
     matched: number;
     created: number;
     updated: number;
+    duplicates?: number;
     rejected_role?: number;
     rejected_level?: number;
     rejected_location?: number;
@@ -66,9 +67,12 @@ type SourceHealth = {
   jobs_matched: number | null;
   jobs_created: number | null;
   jobs_updated: number | null;
+  jobs_duplicates: number | null;
   jobs_rejected_role: number | null;
   jobs_rejected_level: number | null;
   jobs_rejected_location: number | null;
+  pakistani_opportunities: number;
+  pakistan_eligible_remote: number;
   last_error: string | null;
   classification_breakdown: ClassificationBreakdown | null;
 };
@@ -105,6 +109,8 @@ export default function Home() {
   const [experienceBucket, setExperienceBucket] = useState<ExperienceBucket | "">("");
   const [expandedDiagnostics, setExpandedDiagnostics] = useState<string | null>(null);
   const [showImportForm, setShowImportForm] = useState(false);
+  const [showEmailImportForm, setShowEmailImportForm] = useState(false);
+  const [emailImportUrl, setEmailImportUrl] = useState<string | null>(null);
 
   const [sources, setSources] = useState<JobSourceOption[]>([]);
   const [summary, setSummary] = useState<JobsSummary | null>(null);
@@ -289,7 +295,9 @@ export default function Home() {
                   <th className="py-1 pr-2">Source</th>
                   <th className="py-1 pr-2">Fetched</th>
                   <th className="py-1 pr-2">Matched</th>
+                  <th className="py-1 pr-2">Duplicates</th>
                   <th className="py-1 pr-2">Rejected (role/level/location)</th>
+                  <th className="py-1 pr-2">PK opportunities / PK-eligible remote</th>
                   <th className="py-1 pr-2">Status</th>
                   <th className="py-1">Last success</th>
                 </tr>
@@ -309,8 +317,12 @@ export default function Home() {
                       </td>
                       <td className="py-1 pr-2">{s.jobs_fetched ?? "—"}</td>
                       <td className="py-1 pr-2">{s.jobs_matched ?? "—"}</td>
+                      <td className="py-1 pr-2">{s.jobs_duplicates ?? "—"}</td>
                       <td className="py-1 pr-2">
                         {s.jobs_rejected_role ?? 0} / {s.jobs_rejected_level ?? 0} / {s.jobs_rejected_location ?? 0}
+                      </td>
+                      <td className="py-1 pr-2">
+                        {s.pakistani_opportunities} / {s.pakistan_eligible_remote}
                       </td>
                       <td className="py-1 pr-2">
                         <StatusBadge ok={s.last_status === "succeeded"} value={s.last_status ?? "never run"} />
@@ -424,12 +436,30 @@ export default function Home() {
         >
           {showImportForm ? "Close import" : "Import job from URL"}
         </button>
+
+        <button
+          onClick={() => setShowEmailImportForm((v) => !v)}
+          className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+        >
+          {showEmailImportForm ? "Close email import" : "Import from job-alert email"}
+        </button>
       </div>
+
+      {showEmailImportForm && (
+        <EmailImportForm
+          onPickUrl={(url) => {
+            setEmailImportUrl(url);
+            setShowImportForm(true);
+          }}
+        />
+      )}
 
       {showImportForm && (
         <ImportJobForm
+          initialUrl={emailImportUrl}
           onImported={() => {
             setShowImportForm(false);
+            setEmailImportUrl(null);
             loadJobs();
             loadSummary();
           }}
@@ -450,7 +480,7 @@ export default function Home() {
                 <span>{s.source}</span>
                 <span>
                   {s.status} — fetched {s.fetched}, matched {s.matched}, created {s.created}, updated{" "}
-                  {s.updated}
+                  {s.updated}, duplicates {s.duplicates ?? 0}
                   {s.error ? ` (${s.error})` : ""}
                 </span>
               </li>
@@ -487,8 +517,14 @@ export default function Home() {
   );
 }
 
-function ImportJobForm({ onImported }: { onImported: () => void }) {
-  const [url, setUrl] = useState("");
+function ImportJobForm({
+  onImported,
+  initialUrl,
+}: {
+  onImported: () => void;
+  initialUrl?: string | null;
+}) {
+  const [url, setUrl] = useState(initialUrl ?? "");
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<JobImportPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -501,8 +537,9 @@ function ImportJobForm({ onImported }: { onImported: () => void }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const runPreview = async () => {
-    if (!url.trim()) return;
+  const runPreview = async (urlOverride?: string) => {
+    const target = (urlOverride ?? url).trim();
+    if (!target) return;
     setPreviewing(true);
     setPreviewError(null);
     setPreview(null);
@@ -510,7 +547,7 @@ function ImportJobForm({ onImported }: { onImported: () => void }) {
       const res = await fetch(`${API_URL}/jobs/import/preview`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: url.trim() }),
+        body: JSON.stringify({ url: target }),
       });
       const data: JobImportPreview = await res.json();
       setPreview(data);
@@ -524,6 +561,17 @@ function ImportJobForm({ onImported }: { onImported: () => void }) {
       setPreviewing(false);
     }
   };
+
+  // A URL picked from the email-import form arrives as a prop, not
+  // user typing - pre-fill it and fetch its preview automatically, the
+  // same experience as pasting the URL in by hand and clicking Fetch.
+  useEffect(() => {
+    if (initialUrl && initialUrl !== url) {
+      setUrl(initialUrl);
+      runPreview(initialUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialUrl]);
 
   const confirmImport = async () => {
     if (!title.trim()) {
@@ -572,7 +620,7 @@ function ImportJobForm({ onImported }: { onImported: () => void }) {
           onChange={(e) => setUrl(e.target.value)}
         />
         <button
-          onClick={runPreview}
+          onClick={() => runPreview()}
           disabled={previewing || !url.trim()}
           className="rounded bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
         >
@@ -630,6 +678,140 @@ function ImportJobForm({ onImported }: { onImported: () => void }) {
           </button>
           {saveError && <span className="ml-2 text-xs text-red-600">{saveError}</span>}
         </div>
+      )}
+    </div>
+  );
+}
+
+function EmailImportForm({ onPickUrl }: { onPickUrl: (url: string) => void }) {
+  const [content, setContent] = useState("");
+  const [extracting, setExtracting] = useState(false);
+  const [extractError, setExtractError] = useState<string | null>(null);
+  const [urls, setUrls] = useState<string[] | null>(null);
+
+  const [polling, setPolling] = useState(false);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollMessages, setPollMessages] = useState<{ subject: string; urls: string[] }[] | null>(null);
+  const [pollConfigured, setPollConfigured] = useState<boolean | null>(null);
+
+  const extractUrls = async () => {
+    if (!content.trim()) return;
+    setExtracting(true);
+    setExtractError(null);
+    setUrls(null);
+    try {
+      const res = await fetch(`${API_URL}/jobs/import/email/extract-urls`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      const data: { urls: string[] } = await res.json();
+      setUrls(data.urls);
+    } catch (err) {
+      setExtractError(String(err));
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const pollMailbox = async () => {
+    setPolling(true);
+    setPollError(null);
+    setPollMessages(null);
+    try {
+      const res = await fetch(`${API_URL}/jobs/import/email/poll`, { method: "POST" });
+      const data: { configured: boolean; messages: { subject: string; urls: string[] }[] } = await res.json();
+      setPollConfigured(data.configured);
+      setPollMessages(data.messages);
+    } catch (err) {
+      setPollError(String(err));
+    } finally {
+      setPolling(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+      <h3 className="mb-2 text-sm font-semibold text-slate-700">
+        Import from a job-alert email (Indeed, LinkedIn, Rozee.pk and others) — paste the email&apos;s content below,
+        or an exported .eml file&apos;s text, to find job links in it. Nothing is ever saved automatically; pick a
+        link to preview and import it like any other URL.
+      </h3>
+      <textarea
+        className="filter-input w-full"
+        rows={4}
+        placeholder="Paste the job-alert email's content here…"
+        value={content}
+        onChange={(e) => setContent(e.target.value)}
+      />
+      <div className="mt-2 flex gap-2">
+        <button
+          onClick={extractUrls}
+          disabled={extracting || !content.trim()}
+          className="rounded bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+        >
+          {extracting ? "Scanning…" : "Find job links"}
+        </button>
+        <button
+          onClick={pollMailbox}
+          disabled={polling}
+          className="rounded border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          title="Only works if an IMAP mailbox was configured on the backend (IMAP_HOST and friends) - off by default."
+        >
+          {polling ? "Checking mailbox…" : "Check configured mailbox"}
+        </button>
+      </div>
+      {extractError && <p className="mt-1 text-xs text-red-600">{extractError}</p>}
+      {urls && urls.length === 0 && (
+        <p className="mt-2 text-xs text-slate-500">No recognized job-posting links found in that content.</p>
+      )}
+      {urls && urls.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {urls.map((u) => (
+            <li key={u} className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate text-slate-600">{u}</span>
+              <button
+                onClick={() => onPickUrl(u)}
+                className="shrink-0 rounded border border-slate-300 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+              >
+                Import this
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {pollError && <p className="mt-1 text-xs text-red-600">{pollError}</p>}
+      {pollConfigured === false && (
+        <p className="mt-2 text-xs text-amber-700">
+          No IMAP mailbox is configured on the backend (set IMAP_HOST/IMAP_USERNAME/IMAP_PASSWORD) — use the paste
+          box above instead.
+        </p>
+      )}
+      {pollConfigured === true && pollMessages && pollMessages.length === 0 && (
+        <p className="mt-2 text-xs text-slate-500">No recent emails contained a recognized job-posting link.</p>
+      )}
+      {pollConfigured === true && pollMessages && pollMessages.length > 0 && (
+        <ul className="mt-2 space-y-2">
+          {pollMessages.map((m, i) => (
+            <li key={i} className="text-xs">
+              <p className="font-medium text-slate-700">{m.subject}</p>
+              <ul className="mt-1 space-y-1">
+                {m.urls.map((u) => (
+                  <li key={u} className="flex items-center justify-between gap-2">
+                    <span className="truncate text-slate-600">{u}</span>
+                    <button
+                      onClick={() => onPickUrl(u)}
+                      className="shrink-0 rounded border border-slate-300 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Import this
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

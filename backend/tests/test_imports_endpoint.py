@@ -95,3 +95,48 @@ def test_list_jobs_includes_manually_imported_job(client):
     items = res.json()["items"]
     assert len(items) == 1
     assert items[0]["is_manual_import"] is True
+
+
+def test_extract_email_urls_finds_known_job_links(client):
+    html = '<a href="https://pk.indeed.com/viewjob?jk=1">Job</a><a href="https://example.com/x">Not a job</a>'
+    res = client.post("/jobs/import/email/extract-urls", json={"content": html})
+    assert res.status_code == 200
+    assert res.json()["urls"] == ["https://pk.indeed.com/viewjob?jk=1"]
+
+
+def test_extract_email_urls_empty_content_returns_empty_list(client):
+    res = client.post("/jobs/import/email/extract-urls", json={"content": ""})
+    assert res.status_code == 200
+    assert res.json()["urls"] == []
+
+
+def test_poll_email_reports_not_configured_without_imap_settings(client, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "imap_host", None)
+    res = client.post("/jobs/import/email/poll")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["configured"] is False
+    assert body["messages"] == []
+
+
+def test_poll_email_returns_messages_when_configured(client, monkeypatch):
+    from app.config import settings
+    from app.routers import imports as imports_router
+
+    monkeypatch.setattr(settings, "imap_host", "imap.gmail.com")
+    monkeypatch.setattr(settings, "imap_username", "me@gmail.com")
+    monkeypatch.setattr(settings, "imap_password", "app-password")
+    monkeypatch.setattr(
+        imports_router,
+        "poll_email_for_job_urls",
+        lambda limit=20: [{"subject": "New jobs", "urls": ["https://www.rozee.pk/job/1"]}],
+    )
+
+    res = client.post("/jobs/import/email/poll")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["configured"] is True
+    assert body["messages"] == [{"subject": "New jobs", "urls": ["https://www.rozee.pk/job/1"]}]

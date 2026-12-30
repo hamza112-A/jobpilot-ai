@@ -135,6 +135,16 @@ RESTRICTED_PLACE_PATTERNS = [
     r"\bsan francisco\b",
     r"\bnew york\b",
     r"\blondon\b",
+    # Added after a later audit (live-fetching every configured source
+    # again) found these named as the sole location on real postings
+    # that would otherwise fall through to `unknown` instead of the
+    # more accurate `region_restricted` - e.g. Jobicy's real "LLM
+    # Engineer - Post-Training (Remote - Sweden/Italy/Portugal)"
+    # postings, and Egypt (seen on a non-Pakistan Mustakbil posting).
+    r"\bsweden\b",
+    r"\bitaly\b",
+    r"\bportugal\b",
+    r"\begypt\b",
 ]
 
 # Words that name a broad, ambiguous multi-country region rather than

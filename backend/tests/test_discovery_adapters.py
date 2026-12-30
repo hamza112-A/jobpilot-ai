@@ -383,6 +383,77 @@ def test_mustakbil_adapter_normalizes_postings():
     assert egypt_job.eligibility == RemoteEligibility.unknown
 
 
+_MUSTAKBIL_IT_SOFTWARE_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+<item>
+<title><![CDATA[Full Stack Developer Jobs in Lahore, Pakistan]]></title>
+<link>https://www.mustakbil.com/jobs/job/1440600</link>
+<guid>https://www.mustakbil.com/jobs/job/1440600</guid>
+<pubDate>Mon, 28 Dec 2026 20:00:00 +0000</pubDate>
+<category><![CDATA[IT - Software]]></category>
+<company><![CDATA[Acme Software]]></company>
+<city><![CDATA[Lahore]]></city>
+<country><![CDATA[Pakistan]]></country>
+<description><![CDATA[Build full stack web applications.]]></description>
+</item>
+<item>
+<title><![CDATA[Laravel Developer Jobs in Lahore, Pakistan]]></title>
+<link>https://www.mustakbil.com/jobs/job/1440500</link>
+<guid>https://www.mustakbil.com/jobs/job/1440500</guid>
+<pubDate>Mon, 28 Dec 2026 19:00:00 +0000</pubDate>
+<category><![CDATA[IT - Software]]></category>
+<company><![CDATA[Acme Software]]></company>
+<city><![CDATA[Lahore]]></city>
+<country><![CDATA[Pakistan]]></country>
+<description><![CDATA[Build and maintain Laravel applications.]]></description>
+</item>
+</channel>
+</rss>
+"""
+
+
+def test_mustakbil_adapter_merges_it_category_feeds_and_dedupes():
+    # The plain country feed and the "IT - Software" category feed
+    # (cat=45) share one posting (job 1440500, the same one as in
+    # _MUSTAKBIL_RSS) - fetch() must merge both feeds into one list,
+    # keeping the category feed's genuinely new posting (1440600) while
+    # not double-counting the one both feeds return.
+    client = FakeAsyncClient(
+        {
+            "cat=45": FakeResponse(200, text=_MUSTAKBIL_IT_SOFTWARE_RSS),
+            "rss.mustakbil.com": FakeResponse(200, text=_MUSTAKBIL_RSS),
+        }
+    )
+    adapter = MustakbilAdapter(identifier="feed", company_name="Mustakbil")
+
+    postings = asyncio.run(adapter.fetch(client))
+
+    external_ids = {p.external_id for p in postings}
+    assert "https://www.mustakbil.com/jobs/job/1440600" in external_ids
+    assert "https://www.mustakbil.com/jobs/job/1440500" in external_ids
+    # 1440500 must appear exactly once despite being present in both
+    # the plain feed and the category feed.
+    assert len([p for p in postings if p.external_id == "https://www.mustakbil.com/jobs/job/1440500"]) == 1
+
+
+def test_mustakbil_adapter_tolerates_one_category_feed_failing():
+    # Per the project's resilience requirement, a failure fetching one
+    # of the *additional* IT category feeds must not fail the whole
+    # source - only the plain country feed's own failure should raise.
+    client = FakeAsyncClient(
+        {
+            "cat=45": ConnectionError("category feed timed out"),
+            "rss.mustakbil.com": FakeResponse(200, text=_MUSTAKBIL_RSS),
+        }
+    )
+    adapter = MustakbilAdapter(identifier="feed", company_name="Mustakbil")
+
+    postings = asyncio.run(adapter.fetch(client))
+
+    assert len(postings) == 2
+
+
 def test_mustakbil_adapter_raises_on_malformed_xml():
     client = FakeAsyncClient({"rss.mustakbil.com": FakeResponse(200, text="<rss><channel><item>")})
     adapter = MustakbilAdapter(identifier="feed", company_name="Mustakbil")

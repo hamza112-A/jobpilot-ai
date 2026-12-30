@@ -57,5 +57,19 @@ class Settings(BaseSettings):
     # rather than three separate scheduling code paths.
     notification_min_interval_hours: float = 0.0
 
+    # Optional job-alert email ingestion (Part B.4). The mirror image of
+    # the SMTP settings above: those send mail out, these read mail in,
+    # from a mailbox the user sets up themselves (e.g. a free Gmail
+    # account with an app password, or any IMAP provider) and forwards
+    # job-alert emails (Indeed, LinkedIn, Rozee.pk, ...) into. Off by
+    # default and a no-op with nothing configured - never a mandatory
+    # paid dependency, and credentials are read from the environment
+    # only, never hardcoded. Uses stdlib imaplib, so no extra package.
+    imap_host: str | None = None
+    imap_port: int = 993
+    imap_username: str | None = None
+    imap_password: str | None = None
+    imap_folder: str = "INBOX"
+
 
 settings = Settings()

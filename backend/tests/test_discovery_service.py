@@ -312,3 +312,85 @@ def test_run_discovery_skips_source_already_running(db_session, monkeypatch):
 
     assert result["status"] == "skipped_already_running"
     assert result["created"] == 0
+
+
+FAKE_TWO_SOURCE_CONFIG = [
+    {"name": "Acme Greenhouse (Test)", "provider": "greenhouse", "identifier": "acme-gh-test"},
+    {"name": "Acme Ashby (Test)", "provider": "ashby", "identifier": "acme-ashby-test"},
+]
+
+
+def _patch_two_sources(monkeypatch, adapters_by_provider: dict):
+    monkeypatch.setattr(discovery_service, "CONFIGURED_SOURCES", FAKE_TWO_SOURCE_CONFIG)
+    monkeypatch.setattr(
+        discovery_service,
+        "get_adapter",
+        lambda provider, identifier, company_name: adapters_by_provider[provider],
+    )
+
+
+def test_run_discovery_counts_cross_source_duplicate(db_session, monkeypatch):
+    # Same title+company as MATCHING_POSTING, but a different source
+    # and a different external_id - this is the exact scenario
+    # find_cross_source_duplicate flags (e.g. a company's Greenhouse
+    # and Ashby boards both listing the same opening).
+    duplicate_posting = RawJobPosting(
+        external_id="ashby-ext-1",
+        title=MATCHING_POSTING.title,
+        company=MATCHING_POSTING.company,
+        location="Remote",
+        description="desc",
+        url="https://example.test/ashby/jobs/1",
+        posted_at=None,
+        eligibility=RemoteEligibility.worldwide,
+    )
+    _patch_two_sources(
+        monkeypatch,
+        {
+            "greenhouse": _FakeAdapter(postings=[MATCHING_POSTING]),
+            "ashby": _FakeAdapter(postings=[duplicate_posting]),
+        },
+    )
+
+    result = asyncio.run(discovery_service.run_discovery(db_session, FakeAsyncClient({}), TriggeredBy.manual))
+
+    by_name = {s["source"]: s for s in result["sources"]}
+    assert by_name["Acme Greenhouse (Test)"]["created"] == 1
+    assert by_name["Acme Greenhouse (Test)"]["duplicates"] == 0
+    assert by_name["Acme Ashby (Test)"]["created"] == 1
+    assert by_name["Acme Ashby (Test)"]["duplicates"] == 1
+
+    executions = db_session.query(SourceExecution).all()
+    duplicate_counts = {e.duplicate_count for e in executions}
+    assert 1 in duplicate_counts
+
+    jobs = db_session.query(discovery_service.Job).all()
+    assert len(jobs) == 2
+    assert all(job.possible_duplicate for job in jobs)
+
+
+def test_run_discovery_tracks_pakistani_opportunities_in_matched_location(db_session, monkeypatch):
+    pakistan_posting = RawJobPosting(
+        external_id="pk-ext-1",
+        title="Software Engineering Intern",
+        company="Acme PK",
+        location="Lahore, Pakistan",
+        description="desc",
+        url="https://example.test/jobs/pk-1",
+        posted_at=None,
+        eligibility=RemoteEligibility.pakistan_eligible,
+    )
+    _patch_single_source(monkeypatch, _FakeAdapter(postings=[pakistan_posting, NON_MATCHING_POSTING]))
+
+    asyncio.run(discovery_service.run_discovery(db_session, FakeAsyncClient({}), TriggeredBy.manual))
+
+    execution = db_session.query(SourceExecution).one()
+    matched_location = execution.classification_breakdown["matched_location"]
+    # Only the saved Pakistan posting counts here - the rejected
+    # NON_MATCHING_POSTING must never inflate this, even though it has
+    # its own (region_restricted) location category recorded in the
+    # separate, all-postings "location" breakdown.
+    assert sum(matched_location.values()) == 1
+    assert "region_restricted_remote" not in matched_location or matched_location.get(
+        "onsite_outside_pakistan", 0
+    ) == 0

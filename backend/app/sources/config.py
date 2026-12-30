@@ -76,6 +76,52 @@ tokens - flagged here as real follow-up work, not done speculatively
 in this pass. Himalayas/Jobicy's own page-depth was increased instead
 (see their adapters) since that's confirmed, already-vetted supply.
 
+Pakistani software-company career-page investigation (a later review,
+prompted by the explicit instruction to prioritize Islamabad/
+Rawalpindi/Lahore software companies directly, not just global remote
+boards and job-alert aggregators):
+- No Pakistani software company checked (Arbisoft, 10Pearls, Folio3,
+  VentureDive, Devsinc, Systems Limited, NETSOL, SadaPay, NayaPay,
+  Bykea, PostEx and others) was found on Greenhouse, Lever, Ashby or
+  SmartRecruiters - the four ATS platforms this project already has
+  adapters for - so none could be added as a zero-new-code
+  CONFIGURED_SOURCES entry the way the companies above were.
+- Taraki.co (jobs.taraki.co): a real, Lahore-based, multi-company
+  Pakistani job board - clients include Bykea, Arbisoft and PostEx
+  among ~2,700 live postings at review time. robots.txt is fully open
+  (`Allow: /`) with a public sitemap listing every individual job
+  page, and those pages (verified live) carry proper schema.org
+  JobPosting JSON-LD - this project's existing manual-import feature
+  (app.imports.fetcher) already extracts from them correctly with no
+  new code. NOT added as an automated discovery source: its own search/
+  listing page is client-rendered against an undocumented backend
+  call, and reverse-engineering that would repeat exactly the kind of
+  undocumented-endpoint access this project already ruled out for
+  Rozee.pk's mobile API; scraping all ~2,700 individual pages every
+  run was also judged disproportionate for one source. Importable one
+  URL at a time via manual import, which is the realistic path here.
+- SadaPay's own careers section (sadapay.pk/jobs-listing/...) is real
+  and current (confirmed live postings including "Full Stack Product
+  Engineer" and "Data Engineer" in Islamabad/Karachi/Lahore), robots.txt
+  is fully open with a sitemap, but the pages are a Webflow CMS site
+  with neither JobPosting JSON-LD nor Open Graph tags - manual import
+  still works for these, but falls back to the "fill in by hand" path
+  rather than auto-extracting.
+- 10Pearls and VentureDive both host their listings on JazzHR's shared
+  `applytojob.com` domain. Its robots.txt blocks only a handful of
+  aggressive SEO bots and one internal path (`/cb`); individual
+  postings carry `application/ld+json`, but typed as Organization, not
+  JobPosting - no structured job data to extract, same "fill in by
+  hand" outcome as SadaPay.
+- Net result: no additional CONFIGURED_SOURCES entry came out of this
+  investigation (no company found uses a supported ATS, and no
+  general-purpose scraper was built, consistent with this project's
+  standing exclusion of HTML scraping/Playwright) - but it did turn up
+  three more real, legitimate, permitted places the existing manual-
+  import feature already works against, which is the realistic
+  integration path this project's own instructions asked for when a
+  direct API/feed isn't available.
+
 This list is intentionally a plain Python list for the MVP; moving it
 to an environment file or a DB-editable UI is future work (see
 SYSTEM_ARCHITECTURE.md, "Future Considerations").

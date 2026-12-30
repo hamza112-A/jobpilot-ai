@@ -152,6 +152,28 @@ class JobImportConfirmRequest(BaseModel):
         return self
 
 
+class EmailExtractUrlsRequest(BaseModel):
+    """Raw email content (HTML or plain text) pasted or uploaded by the
+    user - see app.imports.email_parser for why this only extracts
+    candidate URLs rather than parsing fields directly out of the
+    email body."""
+
+    content: str
+
+
+class EmailExtractUrlsOut(BaseModel):
+    urls: list[str]
+
+
+class EmailPollResultOut(BaseModel):
+    """One entry per recent email that contained at least one
+    recognized job-posting URL. Always [] (never an error) when IMAP
+    ingestion isn't configured - see app.imports.email_poller.is_configured."""
+
+    configured: bool
+    messages: list[dict]
+
+
 class LastDiscoveryRunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -172,6 +194,9 @@ class SourceHealthOut(BaseModel):
     jobs_matched: int | None = None
     jobs_created: int | None = None
     jobs_updated: int | None = None
+    # Of jobs_created, how many were flagged as a likely duplicate of
+    # a job already known from a different source.
+    jobs_duplicates: int | None = None
     # A breakdown of why fetched postings were *not* saved, from the
     # most recent run - never shown as "the problem" in isolation,
     # since a healthy run can legitimately reject everything (e.g. no
@@ -179,6 +204,13 @@ class SourceHealthOut(BaseModel):
     jobs_rejected_role: int | None = None
     jobs_rejected_level: int | None = None
     jobs_rejected_location: int | None = None
+    # Of this run's matched/saved postings only (never counting a
+    # posting that was itself rejected) - how many are a real,
+    # physical or remote-eligible opportunity for a Pakistan-based
+    # candidate. See app.discovery.health for exactly which location
+    # categories make up each number.
+    pakistani_opportunities: int = 0
+    pakistan_eligible_remote: int = 0
     # Only ever the plain exception text/type already stored for this
     # execution (see app.discovery.service) - never a traceback, never
     # request headers or any configured secret, since no adapter sends

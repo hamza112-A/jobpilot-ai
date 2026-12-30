@@ -140,6 +140,56 @@ def test_matches_role_rejects_ambiguous_api_acronym_in_description():
     )
 
 
+def test_matches_role_recognizes_expanded_patterns_found_by_live_audit():
+    # Real titles found rejected (no_role_match) by a live audit that
+    # fetched every configured source and inspected the actual rejected
+    # titles, not assumptions - see the module docstring and
+    # _ROLE_PATTERNS' comments for the reasoning behind each addition.
+    assert matches_role("ML Intern")
+    assert matches_role("ML Researcher")
+    assert matches_role("Padel Computer Vision Engineer")
+    assert matches_role("Forward Deployed Engineer (AI)")
+    assert matches_role("QA/ Software Tester Jobs in Lahore, Pakistan")
+    assert matches_role("Software Tester")
+    assert matches_role("Quality Assurance Engineer")
+    assert matches_role("SDET")
+    assert matches_role("Data Engineer")
+    assert matches_role("Mobile Engineer")
+    assert matches_role("iOS Engineer")
+    assert matches_role("Android Engineer")
+    # Narrow qualifiers are not relaxed into bare, ambiguous terms: a
+    # non-software "quality assurance" role (no "engineer"/"automation"
+    # qualifier) still does not match on title alone, same as a bare
+    # "qa" or "quality assurance" never did.
+    assert not matches_role("Quality Assurance Manager")
+    assert not matches_role("Quality Assurance Executive - Energy Deregulation")
+    assert not matches_role("Medical QA Specialist I")
+    # A bare, unqualified "Engineer" (seen as a real Mustakbil title,
+    # "Engineer Jobs in Lahore, Pakistan") stays excluded - too
+    # ambiguous across disciplines (civil, mechanical, site engineering)
+    # to safely match on its own.
+    assert not matches_role("Engineer Jobs in Lahore, Pakistan")
+    assert not matches_role("Sales Engineer")
+    assert not matches_role("Site Engineer")
+    assert not matches_role("Pump Application & Technical Quotation Engineer")
+
+
+def test_matches_level_recognizes_roman_numeral_one_suffix():
+    # "Software Engineer I" is an industry-standard entry-level tier
+    # designation; "II"/"III" explicitly are not. Found by a live audit:
+    # the title alone gave no junior/senior keyword at all, so it fell
+    # through to an "unknown" seniority bucket and was rejected.
+    assert matches_level("Software Engineer I")
+    assert matches_level("Data Analyst I")
+    assert not matches_level("Software Engineer II")
+    assert not matches_level("Software Engineer III")
+    # Case-sensitive: a title that merely ends in a word with a
+    # trailing lowercase "i" (not a separate, space-preceded token)
+    # must never match.
+    assert not matches_level("Senior Full Stack Developer - API")
+    assert not matches_level("Backend Developer, Wifi")
+
+
 def test_is_location_eligible_excludes_only_region_restricted():
     assert is_location_eligible(RemoteEligibility.worldwide)
     assert is_location_eligible(RemoteEligibility.pakistan_eligible)

@@ -318,6 +318,12 @@ class SourceExecution(Base):
     fetched_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     new_job_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_job_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Of new_job_count, how many were flagged as a likely cross-source
+    # duplicate of a job already known from a different source (see
+    # app.discovery.duplicates.find_cross_source_duplicate) - tracked
+    # separately per Part D's "Duplicates" diagnostic requirement,
+    # rather than only being visible on the Job rows themselves.
+    duplicate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # Discovery diagnostics: a per-reason breakdown of every fetched
     # posting that did NOT get saved, plus how many did (matched_count)
     # - so "why are there zero jobs" is answerable from real run data,
